@@ -2,13 +2,19 @@
 module nunchuk_reader #(
     parameter integer QUARTER_CYCLES = 63,
     parameter integer DELAY_TICKS = 800,
-    parameter integer TIMEOUT_TICKS = 800
+    parameter integer TIMEOUT_TICKS = 800,
+    parameter integer POLL_TICKS = 2000,
+    parameter integer REQUEST_TICKS = 80,
+    parameter integer BUTTON_REPORTS = 3,
+    parameter integer BAD_REPORT_LIMIT = 3,
+    parameter integer STALE_TICKS = 40000
 ) (
     input logic clk, rst,
     inout wire sda, scl,
     output logic valid, sample_tick,
     output logic c_down, z_down,
-    output logic [7:0] joy_x,
+    output logic [7:0] joy_x, joy_y,
+    output logic [15:0] packet_errors,
     output logic [9:0] accel_x, accel_y, accel_z
 );
     // I2C lines are released for high. The adapter supplies the pull-ups.
@@ -23,6 +29,14 @@ module nunchuk_reader #(
     logic [7:0] received;
     logic [7:0] packet [0:5];
     logic failed;
+    logic [15:0] poll_remaining, since_good;
+    logic [7:0] bad_reports;
+    logic [1:0] candidate_buttons;
+    logic [7:0] button_count;
+    wire [1:0] report_buttons={~packet[5][1],~packet[5][0]};
+    // This all-ones inertial/button block produced false Z releases in real logs.
+    // A single bad report leaves the published sample and button state untouched.
+    wire bad_packet={packet[2],packet[3],packet[4],packet[5]}==32'hffffffff;
     typedef enum logic [3:0] {WAIT_BUS, START, BIT_LOW, BIT_RISE, BIT_SAMPLE,
         BIT_FALL, STOP_LOW, STOP_RISE, STOP_RELEASE, STOP_DONE} bus_state_t;
     bus_state_t state;
@@ -56,13 +70,18 @@ module nunchuk_reader #(
         sample_tick <= 0;
         if (rst) begin
             divider <= 0; wait_ticks <= DELAY_TICKS; timeout_ticks <= 0;
+            poll_remaining<=0; since_good<=0; bad_reports<=0; packet_errors<=0;
+            candidate_buttons<=0; button_count<=0;
             transaction <= 0; byte_index <= 0; bit_index <= 7;
             received <= 0; failed <= 0; ack_phase <= 0;
             sda_low <= 0; scl_low <= 0; state <= WAIT_BUS;
-            valid <= 0; c_down <= 0; z_down <= 0; joy_x <= 128; accel_x <= 0; accel_y <= 0; accel_z <= 0;
+            valid <= 0; c_down <= 0; z_down <= 0; joy_x <= 128; joy_y <= 128; accel_x <= 0; accel_y <= 0; accel_z <= 0;
         end else if (divider != QUARTER_CYCLES-1) divider <= divider+1'b1;
         else begin
             divider <= 0;
+            if (poll_remaining!=0) poll_remaining<=poll_remaining-1'b1;
+            if (since_good < STALE_TICKS) since_good<=since_good+1'b1;
+            else begin valid<=0; button_count<=0; end
             if (waiting_for_high && timeout_ticks < TIMEOUT_TICKS)
                 timeout_ticks <= timeout_ticks+1'b1;
             else begin
@@ -70,14 +89,20 @@ module nunchuk_reader #(
                 if (waiting_for_high) begin
                     sda_low <= 0; scl_low <= 0; valid <= 0;
                     transaction <= 0; wait_ticks <= DELAY_TICKS; state <= WAIT_BUS;
+                    button_count<=0;
+                    if (packet_errors!=16'hffff) packet_errors<=packet_errors+1'b1;
                 end else case (state)
                     WAIT_BUS: begin
                         if (wait_ticks != 0) wait_ticks <= wait_ticks-1'b1;
-                        else if (sda_sync[1] && scl_sync[1]) begin
+                        else if (transaction==2 && poll_remaining!=0) begin
+                            // Wait for the next 5 ms request boundary.
+                        end else if (sda_sync[1] && scl_sync[1]) begin
                             sda_low <= 1; state <= START;
                             byte_index <= 0; bit_index <= 7; ack_phase <= 0; failed <= 0;
+                            if (transaction==2) poll_remaining<=POLL_TICKS;
                         end else begin
                             valid <= 0; transaction <= 0; wait_ticks <= DELAY_TICKS;
+                            button_count<=0;
                         end
                     end
                     START: begin scl_low <= 1; state <= BIT_LOW; end
@@ -114,19 +139,44 @@ module nunchuk_reader #(
                     STOP_DONE: begin
                         wait_ticks <= DELAY_TICKS;
                         state <= WAIT_BUS;
-                        if (failed) begin transaction <= 0; valid <= 0; end
-                        else if (transaction == 3) begin
-                            transaction <= 2;
-                            valid <= 1;
-                            sample_tick <= 1;
-                            joy_x <= packet[0];
-                            // Nunchuk reports C and Z as active-low bits.
-                            c_down <= ~packet[5][1];
-                            z_down <= ~packet[5][0];
-                            accel_x <= {packet[2],packet[5][3:2]};
-                            accel_y <= {packet[3],packet[5][5:4]};
-                            accel_z <= {packet[4],packet[5][7:6]};
-                        end else transaction <= transaction+1'b1;
+                        if (failed) begin
+                            transaction<=0; valid<=0; button_count<=0;
+                            if (packet_errors!=16'hffff) packet_errors<=packet_errors+1'b1;
+                        end else if (transaction==3) begin
+                            wait_ticks<=0;
+                            if (bad_packet) begin
+                                button_count<=0;
+                                if (packet_errors!=16'hffff) packet_errors<=packet_errors+1'b1;
+                                if (bad_reports>=BAD_REPORT_LIMIT-1) begin
+                                    transaction<=0; valid<=0; bad_reports<=0;
+                                    wait_ticks<=DELAY_TICKS;
+                                end else begin
+                                    bad_reports<=bad_reports+1'b1;
+                                    transaction<=2;
+                                end
+                            end else begin
+                                transaction<=2; bad_reports<=0; since_good<=0;
+                                valid<=1; sample_tick<=1;
+                                joy_x<=packet[0]; joy_y<=packet[1];
+                                accel_x<={packet[2],packet[5][3:2]};
+                                accel_y<={packet[3],packet[5][5:4]};
+                                accel_z<={packet[4],packet[5][7:6]};
+                                // Three consistent reports at 200 Hz span at least 10 ms.
+                                if (BUTTON_REPORTS==1) begin
+                                    {c_down,z_down}<=report_buttons;
+                                end else if (button_count==0 || candidate_buttons!=report_buttons) begin
+                                    candidate_buttons<=report_buttons;
+                                    button_count<=1;
+                                end else if (button_count<BUTTON_REPORTS) begin
+                                    button_count<=button_count+1'b1;
+                                    if (button_count>=BUTTON_REPORTS-1)
+                                        {c_down,z_down}<=candidate_buttons;
+                                end
+                            end
+                        end else begin
+                            transaction<=transaction+1'b1;
+                            if (transaction==2) wait_ticks<=REQUEST_TICKS;
+                        end
                     end
                     default: begin state <= WAIT_BUS; sda_low <= 0; scl_low <= 0; end
                 endcase

@@ -364,3 +364,18 @@ All project .sv/.c/.h/.bd/.xdc files were inventoried and hashed. Source review 
 | Strike-Urbana.gen/sources_1/bd/microblaze/ip/microblaze_axi_gpio_0_1/microblaze_axi_gpio_0_1_board.xdc | 60 | 7ad209b673e69e5dc7667668407b509d8ac03974abdb527313a511db77cf15bd | generated |
 | Strike-Urbana.gen/sources_1/bd/microblaze/ip/microblaze_axi_gpio_0_1/microblaze_axi_gpio_0_1.xdc | 2175 | 5e9e5e5d75c51eb01dbaf828dc3b69301dde27a6b52468577434bf57fcfdb281 | generated |
 | Strike-Urbana.gen/sources_1/bd/microblaze/ip/microblaze_axi_gpio_0_1/microblaze_axi_gpio_0_1_ooc.xdc | 2930 | 22577815af541fb4463e41938cf718167d3aa4dd010e986faccd5634d847120f | generated |
+
+
+## Subsequent Rev6 checkpoint
+
+Controller integrity/release repair was implemented after this baseline audit.
+See PROGRESS.md for the exact changes and passed software regressions. Rev6 builds
+with setup WNS +1.858 ns and hold WHS +0.024 ns. It requires team hardware testing.
+Shared world geometry is scaffolded, and portable C scoring is tested independently;
+neither is yet integrated as the new full game.
+
+For transient all-ones reports, the implementation deliberately preserves the last
+published buttons rather than immediately dropping valid on the first report.
+Three consecutive invalid reports force reinitialization. This departs from the spec's
+single-error reinit trigger to avoid repeatedly resetting calibration on isolated spikes,
+while a stale-stream timeout still cancels a genuinely lost controller.

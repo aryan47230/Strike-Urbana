@@ -6,10 +6,11 @@ module nunchuk_reader_tb;
     logic slave_low=0;
     assign sda=slave_low ? 1'b0 : 1'bz;
     wire valid, sample_tick, c_down, z_down;
-    wire [7:0] joy_x;
+    wire [7:0] joy_x,joy_y;
+    wire [15:0] packet_errors;
     wire [9:0] accel_x, accel_y, accel_z;
 
-    nunchuk_reader #(.QUARTER_CYCLES(8), .DELAY_TICKS(4), .TIMEOUT_TICKS(8)) dut (.*);
+    nunchuk_reader #(.QUARTER_CYCLES(8), .DELAY_TICKS(4), .TIMEOUT_TICKS(8), .BUTTON_REPORTS(1)) dut (.*);
 
     task automatic start_transaction;
         do @(negedge sda); while (scl !== 1'b1);

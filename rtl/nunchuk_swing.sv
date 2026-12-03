@@ -5,7 +5,7 @@
 module nunchuk_swing #(
     parameter integer FORWARD_THRESHOLD = 24,
     parameter integer VELOCITY_THRESHOLD = 120,
-    parameter integer RELEASE_FRAMES = 9
+    parameter integer RELEASE_FRAMES = 15
 ) (
     input logic clk, rst, game_ce, enable, valid, sample_tick, z_down, c_down,
     input logic [9:0] accel_x, accel_y, accel_z,
@@ -77,7 +77,7 @@ module nunchuk_swing #(
         lateral_average=11'(lateral_sum >>> 2);
         lateral_size=abs_value(lateral_average);
         // Peak + accumulated forward acceleration, both taken after qualification.
-        mapped_power=16'd8+({5'b0,peak_forward} >> 3)+(forward_effort >> 5);
+        mapped_power=16'd8+({5'b0,peak_forward} >> 3)+(forward_effort >> 7);
         power=!shot_ok ? 0 : mapped_power > 60 ? 6'd60 : 6'(mapped_power);
         spin_mode=0; spin_strength=0;
         if (shot_ok && lateral_size>=18) begin

@@ -17,3 +17,6 @@ xsim.dir/
 *.vvp
 swing-*.csv
 sdk/
+
+/sim/results/
+__pycache__/

@@ -132,11 +132,13 @@ module bowling_top(
 
     wire game_ce = drawX == 10'd0 && drawY == 10'd480;
     logic nunchuk_valid, sample_tick, c_down, z_down, z_armed;
-    logic [7:0] joy_x;
+    logic [7:0] joy_x, joy_y;
+    logic [15:0] packet_errors;
     logic [9:0] accel_x, accel_y, accel_z;
     nunchuk_reader controller (
         .clk(pix_clk), .rst(game_reset_pipe[1]), .sda(nunchuk_sda), .scl(nunchuk_scl),
-        .valid(nunchuk_valid), .sample_tick(sample_tick), .joy_x(joy_x), .c_down(c_down), .z_down(z_down),
+        .valid(nunchuk_valid), .sample_tick(sample_tick), .joy_x(joy_x),
+        .joy_y(joy_y), .packet_errors(packet_errors), .c_down(c_down), .z_down(z_down),
         .accel_x(accel_x), .accel_y(accel_y), .accel_z(accel_z)
     );
 
@@ -205,7 +207,7 @@ module bowling_top(
                  14'd0,forward_axis, 15'd0,forward_negative,
                  {{5{forward_accel[10]}},forward_accel}, forward_velocity,
                  10'd0,swing_power, 13'd0,swing_spin, 14'd0,swing_strength,
-                 15'd0,z_armed}), .tx(telemetry_txd)
+                 packet_errors[13:0],1'b0,z_armed}), .tx(telemetry_txd)
     );
     assign spkl = audio_pwm;
     assign spkr = audio_pwm;

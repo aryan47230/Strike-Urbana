@@ -18,15 +18,16 @@ module swing_telemetry_tb;
     endtask
     initial begin
         string expected;
-        logic [7:0] data;
+        logic [7:0] data, wanted;
         expected="";
         repeat(3) @(negedge clk);
         rst=0;
         for(int i=0;i<16;i++) begin
             values[255-16*i -:16]=16'(i*17);
-            expected={expected,$sformatf("%04h",16'(i*17)),i==15 ? "\r\n" : ","};
+            expected={expected,$sformatf("%04h",16'(i*17))};
+            if(i==15) expected={expected,8'h0d,8'h0a};
+            else expected={expected,","};
         end
-        expected=expected.toupper();
         @(negedge clk); frame_ce=1;
         fork
             begin
@@ -35,7 +36,9 @@ module swing_telemetry_tb;
             begin
                 for(int i=0;i<81;i++) begin
                     read_byte(data);
-                    if(data!=expected[i]) $fatal(1,"UART character %0d %h != %h",i,data,expected[i]);
+                    wanted=expected[i];
+                    if(wanted>="a" && wanted<="f") wanted=wanted-8'd32;
+                    if(data!=wanted) $fatal(1,"UART character %0d %h != %h",i,data,wanted);
                 end
             end
         join

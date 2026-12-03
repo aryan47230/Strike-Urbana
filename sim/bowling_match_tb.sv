@@ -66,6 +66,8 @@ module bowling_match_tb;
         elapsed=0;
         while (stage == 4 && elapsed < 240) begin frames(1); elapsed++; end
         if (stage != 5) $fatal(1,"roll did not settle");
+        // Let the registered result cue reach the audio/event observer.
+        frames(1);
     endtask
 
     task automatic new_match;
