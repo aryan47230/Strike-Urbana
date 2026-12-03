@@ -1,0 +1,37 @@
+set root {C:/Users/aryan/ECE385Final}
+cd $root
+rename source checkpoint_native_source
+proc source {args} {
+    set filename [lindex $args end]
+    if {[file pathtype $filename] eq "relative" && ![file exists $filename]} {
+        set sibling [file join [file dirname [info script]] $filename]
+        if {[file exists $sibling]} { lset args end $sibling }
+    }
+    uplevel 1 [list checkpoint_native_source {*}$args]
+}
+open_project $root/Strike-Urbana.xpr
+set_property source_mgmt_mode None [current_project]
+set_property top bowling_top [get_filesets sources_1]
+set_property synth_checkpoint_mode None [get_files microblaze.bd]
+open_bd_design [get_files microblaze.bd]
+set_property CONFIG.PRIM_SOURCE No_buffer [get_bd_cells clk_wiz_1]
+validate_bd_design
+save_bd_design
+set_property CONFIG.PRIM_SOURCE No_buffer [get_ips clk_wiz_0]
+foreach ip {clk_wiz_0 hdmi_tx_0} {
+    set_property generate_synth_checkpoint false [get_files $ip.xci]
+}
+generate_target all [get_files microblaze.bd]
+generate_target all [get_ips {clk_wiz_0 hdmi_tx_0}]
+set_param general.maxThreads 1
+set_param synth.maxThreads 1
+read_verilog -sv [list $root/lab6_baseline/rtl/VGA_controller.sv \
+    $root/lab6_baseline/rtl/hex_driver.sv $root/rtl/bowling_motion.sv \
+    $root/rtl/bowling_renderer.sv $root/rtl/bowling_top.sv]
+synth_design -top bowling_top -part xc7s50csga324-1
+opt_design
+place_design
+route_design
+report_timing_summary -file $root/checkpoint_timing.rpt
+write_bitstream -force $root/Strike-Urbana-checkpoint.bit
+close_project
