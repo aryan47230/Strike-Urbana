@@ -87,4 +87,13 @@ package bowling_pkg;
     localparam int LATE_LIMIT  = 200;         // 1 s after the peak with no release: re-arm
     localparam int DROP_MIN_T  = 20;          // 100 ms of grip before a drop can happen
     localparam int STICK_SPIN  = 48;          // joystick bias during grip (accessibility)
+    // ---------------------------------------------------------------- CPU (aims solved with the golden model)
+    localparam int CPU_X0     = 655360;   // 10 in right of centre (board ~10)
+    localparam int CPU_SPIN   = 90;
+    localparam int CPU_SPEED  = 84104;    // 17.5 mph
+    localparam int CPU_AIM_HOUSE  = 0;    // reaches the 1-3 pocket (x = +2.5..3 in)
+    localparam int CPU_AIM_MEDIUM = 1;
+    localparam int CPU_AIM_SPORT  = -1;
+    localparam int MPH_Q16    = 4806;     // one mph in Q16 in/substep
+    localparam int POCKET_X   = 196608;   // 3 in, Hard adapts its line toward this entry
 endpackage
