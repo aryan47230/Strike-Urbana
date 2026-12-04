@@ -1,0 +1,529 @@
+<!-- SwingLab user-supplied UI; UART integration and reliability edits AI-assisted OpenAI Codex, 2026-12-02. -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Strike-Urbana SwingLab — Nunchuk live arm + swing recorder</title>
+<style>
+  :root{--bg:#0d1117;--panel:#161b22;--card:#1c232c;--line:#30363d;--txt:#e6edf3;--dim:#8b949e;--acc:#f0a64b;--blue:#58a6ff;--pur:#d2a8ff;--ok:#3fb950;--bad:#f85149;}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--txt);font:12px/1.35 system-ui,Segoe UI,sans-serif;display:grid;grid-template-columns:1fr 340px;height:100vh;overflow:hidden}
+  #view{position:relative} #view canvas{display:block}
+  #big{position:absolute;left:0;right:0;top:38%;text-align:center;font:800 40px system-ui;color:var(--acc);text-shadow:0 2px 8px #000;pointer-events:none;opacity:0;transition:opacity .3s}
+  #state{position:absolute;left:50%;transform:translateX(-50%);top:12px;display:flex;gap:4px;pointer-events:none}
+  #state span{padding:4px 10px;border-radius:12px;background:rgba(0,0,0,.45);color:var(--dim);font:600 11px system-ui;letter-spacing:.05em}
+  #state span.on{background:var(--acc);color:#000}
+  aside{background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:8px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px}
+  .card h3{margin:0 0 6px;font:700 10px system-ui;text-transform:uppercase;letter-spacing:.1em;color:var(--dim);display:flex;justify-content:space-between;align-items:center}
+  button,select,input{background:#262d36;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:4px 7px;font:inherit}
+  button{cursor:pointer} button:hover{border-color:var(--acc)} button.on{background:var(--acc);color:#000;border-color:var(--acc)}
+  .row{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+  .grow{flex:1}
+  .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+  .tile{background:#11161d;border-radius:6px;padding:5px 6px;text-align:center}
+  .tile b{display:block;font:700 16px ui-monospace,Consolas,monospace}
+  .tile i{font-style:normal;color:var(--dim);font-size:10px}
+  canvas.c{width:100%;display:block;background:#0b0f14;border-radius:6px}
+  .legend{display:flex;gap:8px;color:var(--dim);font-size:10px;margin-top:4px;flex-wrap:wrap}
+  .legend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:3px;vertical-align:middle}
+  #swings{max-height:120px;overflow:auto;font:11px ui-monospace,monospace;margin-top:5px}
+  #swings div{padding:2px 4px;border-bottom:1px solid var(--line);cursor:pointer;display:flex;justify-content:space-between} #swings div:hover{background:#252d38}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bad)} .dot.ok{background:var(--ok)}
+  .bar{height:8px;background:#11161d;border-radius:4px;overflow:hidden;position:relative}
+  .bar>div{position:absolute;top:0;bottom:0;background:var(--acc)}
+  .kv{display:grid;grid-template-columns:auto 1fr auto;gap:4px 8px;align-items:center}
+  .kv span{color:var(--dim)}
+  details summary{cursor:pointer;color:var(--dim);font:700 10px system-ui;text-transform:uppercase;letter-spacing:.1em}
+  input[type=range]{width:100%}
+  #calStat{color:var(--dim);font-size:11px}
+</style>
+</head>
+<body>
+<div id="view"><div id="state"><span data-s="AIM">AIM</span><span data-s="GRIP">GRIP</span><span data-s="BACKSWING">BACK</span><span data-s="FORWARD_DOWN">FORWARD</span><span data-s="FORWARD_UP">FOLLOW</span><span data-s="REL">RELEASED</span></div><div id="big"></div></div>
+<aside>
+  <div class="card">
+    <h3><span><span class="dot" id="linkdot"></span> <span id="linktxt">Not connected</span></span><span id="rateTxt">0 Hz</span></h3>
+    <div class="row"><select id="baud"><option>115200</option><option>230400</option><option>460800</option><option>921600</option></select>
+      <button id="btnConnect" class="grow">Connect FPGA</button><button id="btnSim" title="Hold SPACE to swing">Simulate</button></div>
+  </div>
+
+    <div id="streamInfo" style="color:var(--dim);font-size:11px">SW0 ON · 115200 baud · waiting for samples</div>
+    <div id="rawInfo" style="color:var(--dim);font:11px ui-monospace">X — Y — Z — · J — · C —</div>
+    <div id="fpgaInfo" style="color:var(--dim);font-size:11px">FPGA status —</div>
+  <div class="card">
+    <h3>Browser pose calibration <span id="calStat">uncalibrated</span></h3>
+    <div class="row"><button id="calDown" class="grow">A · arm down</button><button id="calFwd" class="grow">B · arm forward</button>
+      <select id="hand" title="Handedness"><option value="1">R</option><option value="-1">L</option></select>
+      <input id="cpg" type="number" value="205" style="width:52px" title="counts per g"></div>
+  </div>
+
+  <div style="color:var(--dim);font-size:11px">*Unfitted speed and pose estimates; accelerometer-only, no gyroscope. Browser controls do not configure FPGA swing logic.</div>
+  <div class="card">
+    <h3>Live</h3>
+    <div class="tiles">
+      <div class="tile"><b id="tMag" style="color:var(--acc)">1.00</b><i>|a| g</i></div>
+      <div class="tile"><b id="tArm" style="color:var(--blue)">0°</b><i>arm</i></div>
+      <div class="tile"><b id="tRoll" style="color:var(--pur)">0°</b><i>wrist</i></div>
+      <div class="tile"><b id="tZ">–</b><i>Z</i></div>
+    </div>
+    <canvas id="plot" class="c" width="640" height="240" style="height:120px;margin-top:6px"></canvas>
+    <div class="legend"><span><i style="background:var(--acc)"></i>|a|</span><span><i style="background:var(--blue)"></i>arm</span><span><i style="background:var(--pur)"></i>wrist</span><span><i style="background:rgba(63,185,80,.5)"></i>Z held</span><span><i style="background:#aaa"></i>clipped</span></div>
+  </div>
+
+  <div class="card">
+    <h3>Last throw · host estimate <span id="lastKind">–</span></h3>
+    <div class="kv">
+      <span>Speed*</span><div class="bar"><div id="bSpeed" style="left:0;width:0"></div></div><b id="vSpeed">–</b>
+      <span>Spin</span><div class="bar"><div id="bSpin" style="left:50%;width:0;background:var(--pur)"></div></div><b id="vSpin">–</b>
+      <span>Release</span><div class="bar"><div id="bRel" style="left:0;width:0;background:var(--blue)"></div></div><b id="vRel">–</b>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Record <span id="nSw">0 swings</span></h3>
+    <div class="row">
+      <select id="label" class="grow">
+        <option>soft_straight</option><option>medium_straight</option><option>hard_straight</option>
+        <option>left_hook</option><option>right_hook</option><option>backswing_release</option>
+        <option>cancel_no_swing</option><option>jiggle</option><option>push_no_backswing</option></select>
+      <input id="mph" type="number" value="16" style="width:46px" title="target mph">
+      <input id="player" value="aryan15" style="width:70px" title="player">
+    </div>
+    <canvas id="scatter" class="c" width="640" height="300" style="height:150px;margin-top:6px"></canvas>
+    <div class="legend" id="scLegend"></div>
+    <div id="swings"></div>
+    <div class="row" style="margin-top:6px"><button id="btnArm" class="on">Rec ON</button><button id="btnDel">Undo</button><span class="grow"></span><button id="btnRaw">Raw CSV</button><button id="btnCsv">Swings CSV</button><button id="btnJson">JSON</button></div>
+  </div>
+
+  <div class="card"><details><summary>Tuning</summary>
+    <div class="kv" style="margin-top:6px">
+      <span>Swing start</span><input id="tStart" type="range" min="0.1" max="1" step="0.05" value="0.35"><b id="vStart"></b>
+      <span>Spin dead</span><input id="tDead" type="range" min="0" max="40" step="1" value="12"><b id="vDead"></b>
+      <span>Arm len</span><input id="tLen" type="range" min="0.4" max="1" step="0.05" value="0.7"><b id="vLen"></b>
+      <span>Tilt trust</span><input id="tTrust" type="range" min="0.01" max="0.5" step="0.01" value="0.12"><b id="vTrust"></b>
+    </div></details></div>
+</aside>
+
+<script src="vendor/three.min.js"></script>
+<script src="swinglab_protocol.js"></script>
+<script>
+// ======================= math helpers =======================
+const V = {
+  sub:(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]], add:(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]],
+  mul:(a,s)=>[a[0]*s,a[1]*s,a[2]*s], dot:(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],
+  len:a=>Math.hypot(a[0],a[1],a[2]), norm:a=>{const l=Math.hypot(a[0],a[1],a[2])||1;return [a[0]/l,a[1]/l,a[2]/l]},
+  cross:(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
+};
+const wrap = a=>{while(a>Math.PI)a-=2*Math.PI;while(a<-Math.PI)a+=2*Math.PI;return a};
+const deg = r=>r*180/Math.PI;
+const $ = id=>document.getElementById(id);
+
+// ======================= calibration / frame =======================
+// Arm frame in sensor coordinates: d = arm axis (gravity dir when hanging), f = forward swing dir, s = side.
+const cal = { zero:[512,512,512], cpg:205, d:[0,1,0], f:[0,0,1], s:[1,0,0], ok:false, downVec:null };
+function rebuildFrame(downV, fwdV){
+  const d = V.norm(downV);
+  // forward pose: gravity is perpendicular to arm -> its component perpendicular to d gives the swing plane
+  let f = V.sub(fwdV, V.mul(d, V.dot(fwdV,d)));
+  f = V.norm(f);
+  cal.d=d; cal.f=f; cal.s=V.norm(V.cross(d,f)); cal.ok=true;
+}
+// default guess for a Nunchuk held like a ball, joystick toward the pins
+rebuildFrame([0,1,0],[0,0,1]); cal.ok=false;
+
+// ======================= state / estimator =======================
+const S = {
+  samples:[], // all samples {t,ax,ay,az,jx,jy,c,z}
+  theta:0, omega:0, roll:0, mag:1, g:[0,1,0], gLP:[0,1,0], sat:false,
+  zPrev:false, phase:'AIM', swing:null, lastT:null, rate:0, rateCnt:0, rateT0:performance.now(),
+  hist:[] // for plot
+};
+const P = { start:0.35, dead:12, L:0.7, trust:0.12 };
+function bindRange(id,key,vid,fmt){const el=$(id);const upd=()=>{P[key]=parseFloat(el.value);$(vid).textContent=fmt(P[key])};el.oninput=upd;upd();}
+bindRange('tStart','start','vStart',v=>v.toFixed(2)+' g');
+bindRange('tDead','dead','vDead',v=>v+'°');
+bindRange('tLen','L','vLen',v=>v.toFixed(2));
+bindRange('tTrust','trust','vTrust',v=>v.toFixed(2));
+$('cpg').onchange=e=>cal.cpg=parseFloat(e.target.value)||205;
+
+function toG(s){ return [(s.ax-cal.zero[0])/cal.cpg,(s.ay-cal.zero[1])/cal.cpg,(s.az-cal.zero[2])/cal.cpg]; }
+
+function process(s){
+  const dt = S.lastT==null?0.005:Math.min(0.05,Math.max(0.001,(s.t-S.lastT)/1000));
+  S.lastT=s.t;
+  const a = toG(s);
+  s.sat = (s.ax<=8||s.ax>=1015||s.ay<=8||s.ay>=1015||s.az<=8||s.az>=1015);
+  const mag = V.len(a); S.mag=mag;
+  const quiet = Math.abs(mag-1)<0.12;
+  // components in arm frame
+  const ad=V.dot(a,cal.d), af=V.dot(a,cal.f), as=V.dot(a,cal.s);
+  // measured tilt of arm in the swing plane (0 = hanging, + = forward)
+  const thMeas = Math.atan2(-af, ad);
+  // pendulum predictor: centripetal along arm ~ (Ï‰²L)/g ; tangential perturbs af.
+  const cent = Math.max(0, ad - Math.cos(S.theta));
+  const wMag = Math.sqrt(cent*9.81/P.L);
+  // pick sign of omega from measured trend
+  const sgn = Math.sign(wrap(thMeas - S.theta)) || Math.sign(S.omega) || 1;
+  const wPred = sgn*wMag;
+  S.omega = 0.7*S.omega + 0.3*wPred;
+  let th = S.theta + S.omega*dt;
+  const k = quiet ? Math.min(1,P.trust*4) : P.trust*(mag>1.6?0.3:1);
+  th = th + k*wrap(thMeas - th);
+  S.theta = Math.max(-2.6,Math.min(2.6,th));
+  // wrist roll: gravity in plane perpendicular to the arm axis. Only trustworthy when arm is not vertical and quiet-ish.
+  // Use the estimated arm direction to subtract centripetal (along d) then measure angle of the remaining (f,s) part.
+  const perpLen = Math.hypot(af,as);
+  if (perpLen>0.35 && mag<1.5){
+    const sg = Math.sin(S.theta)>=0?1:-1;
+    const r = Math.atan2(as*sg, -af*sg) * parseFloat($('hand').value);
+    // reference roll: when arm forward and palm normal, gravity is along -f => r = 0
+    const sinTh=Math.sin(S.theta);
+    const w = Math.min(1, Math.abs(sinTh))*(quiet?0.35:0.12);
+    S.roll = S.roll + w*wrap(r - S.roll);
+  }
+  // swing logic
+  const z = !!s.z;
+  if (z && !S.zPrev){ startSwing(s); }
+  if (S.swing){ S.swing.samples.push({...s, mag, theta:S.theta, roll:S.roll}); updateSwing(s,mag,dt); }
+  if (!z && S.zPrev && S.swing && !S.swing.relT){ S.swing.relT = s.t; S.swing.relTheta=S.theta; S.swing.relPhase=S.swing.phase; }
+  if (S.swing && S.swing.relT && s.t - S.swing.relT > 400){ finishSwing(); }
+  if (S.swing && !S.swing.relT && s.t - S.swing.t0 > 8000){ S.swing=null; flash('TIMEOUT'); }
+  S.zPrev = z;
+  S.hist.push({mag, theta:S.theta, roll:S.roll, z, sat:s.sat}); if (S.hist.length>600) S.hist.shift();
+}
+
+function startSwing(s){
+  S.swing = { t0:s.t, samples:[], phase:'GRIP', rollGrip:S.roll, thetaGrip:S.theta, peaks:[], maxMag:0, satCnt:0, satDuration:0,
+              tStart:null, tApex:null, tBottom:null, minMag:9, area:0, slopeMax:0, prevMag:S.mag, relT:null };
+}
+function updateSwing(s,mag,dt){
+  const w=S.swing;
+  if (s.sat) {w.satCnt++;w.satDuration+=dt;}
+  const slope = (mag - w.prevMag)*0.005/dt; w.prevMag = mag; if (slope>w.slopeMax && !s.sat) w.slopeMax=slope;
+  if (w.phase==='GRIP' && Math.abs(mag-1)>P.start){ w.phase='SWING'; w.tStart=s.t; }
+  if (w.phase!=='GRIP'){
+    if (!s.sat) w.area += Math.max(0,mag-1)*dt;
+    if (mag>w.maxMag){ w.maxMag=mag; w.tBottom=s.t; }
+    // phase by omega sign: back if theta<0 & decreasing etc
+    if (S.omega<-0.3) w.phase='BACKSWING';
+    else if (S.omega>0.3) w.phase = (S.theta<0.15)?'FORWARD_DOWN':'FORWARD_UP';
+    if (w.phase==='BACKSWING' && S.theta < (w.apexTheta??0)) { w.apexTheta=S.theta; w.tApex=s.t; }
+  }
+}
+function finishSwing(){
+  const w=S.swing; S.swing=null;
+  // follow-through roll (40..160 ms after release, quiet samples)
+  const ft = w.samples.filter(x=>x.t>=w.relT+40 && x.t<=w.relT+160);
+  const quietFt = ft.filter(x=>Math.abs(x.mag-1)<0.3);
+  const rollEnd = (quietFt.length? quietFt : ft).reduce((acc,x)=>acc+x.roll,0)/Math.max(1,(quietFt.length?quietFt:ft).length);
+  let dRoll = deg(wrap(rollEnd - w.rollGrip));
+  let kind='THROW';
+  if (!w.tStart) kind='CANCEL';
+  else if (w.relPhase==='BACKSWING') kind='DROP';
+  const Tdown = (w.tBottom && w.tApex && w.tBottom>w.tApex)? (w.tBottom-w.tApex)/1000 : (w.tBottom&&w.tStart? (w.tBottom-w.tStart)/1000:null);
+  // first-guess speed (replace with fitted weights!)
+  let mph = null;
+  if (kind==='THROW'){
+    const f1 = Tdown? Math.min(4, 0.35/Tdown) : 1;
+    mph = 9 + 3.2*f1 + 6*w.area + 12*w.satDuration + 20*w.slopeMax;
+    mph = Math.max(8, Math.min(24, mph));
+  }
+  const spin = Math.abs(dRoll)<P.dead ? 0 : Math.max(-1,Math.min(1,(dRoll - Math.sign(dRoll)*P.dead)/58));
+  const rec = {
+    id: swings.length+1, label:$('label').value, target_mph:parseFloat($('mph').value), player:$('player').value,
+    kind, release_phase:w.relPhase, t0:w.t0, t_release:w.relT,
+    features:{ T_down:Tdown, area_pre_sat:+w.area.toFixed(4), sat_count:w.satCnt, slope_max:+w.slopeMax.toFixed(4),
+               max_mag:+w.maxMag.toFixed(3), roll_grip_deg:+deg(w.rollGrip).toFixed(1), roll_end_deg:+deg(rollEnd).toFixed(1),
+               d_roll_deg:+dRoll.toFixed(1), theta_release_deg:+deg(w.relTheta).toFixed(1) },
+    est:{ mph: mph&&+mph.toFixed(1), spin:+spin.toFixed(2) },
+    samples: w.samples.map(x=>[x.t,x.ax,x.ay,x.az,x.jx,x.jy,x.c,x.z])
+  };
+  if (recording && !replaying) { swings.push(rec); renderSwings(); }
+  showLast(rec);
+  if (kind==='THROW'){ launchBall(mph, spin); flash(`${mph.toFixed(1)} mph · ${spin===0?'STRAIGHT':(spin<0?'LEFT':'RIGHT')+' HOOK '+Math.abs(spin*100).toFixed(0)+'%'}`); }
+  else flash(kind==='DROP'?'DROPPED (released on backswing)':'CANCEL (no swing)');
+}
+
+// ======================= recording UI =======================
+const swings=[]; let recording=true;
+$('btnArm').onclick=()=>{recording=!recording;$('btnArm').classList.toggle('on',recording);$('btnArm').textContent='Rec '+(recording?'ON':'OFF')};
+$('btnDel').onclick=()=>{swings.pop();renderSwings()};
+const LCOL={soft_straight:'#7ee787',medium_straight:'#3fb950',hard_straight:'#238636',left_hook:'#58a6ff',right_hook:'#d2a8ff',backswing_release:'#f85149',cancel_no_swing:'#8b949e',jiggle:'#ffa657',push_no_backswing:'#e3b341'};
+function showLast(r){
+  $('lastKind').textContent=r.kind+(r.release_phase?' · '+r.release_phase.replace('_',' ').toLowerCase():'');
+  const mph=r.est.mph; $('vSpeed').textContent=mph?mph+' mph':'–'; $('bSpeed').style.width=mph?((mph-8)/16*100)+'%':'0';
+  const sp=r.est.spin; $('vSpin').textContent=sp?(sp<0?'L ':'R ')+Math.abs(sp*100).toFixed(0)+'%':'straight';
+  $('bSpin').style.left=(sp<0?50+sp*50:50)+'%'; $('bSpin').style.width=Math.abs(sp*50)+'%';
+  const th=r.features.theta_release_deg; $('vRel').textContent=th+'°'; $('bRel').style.width=Math.max(0,Math.min(100,(th+90)/180*100))+'%';
+}
+function drawScatter(){
+  const c=$('scatter'),g=c.getContext('2d'),W=c.width,H=c.height,pad=34; g.clearRect(0,0,W,H);
+  g.strokeStyle='#30363d'; g.fillStyle='#8b949e'; g.font='18px system-ui'; g.lineWidth=1;
+  g.beginPath(); g.moveTo(pad,8); g.lineTo(pad,H-pad); g.lineTo(W-6,H-pad); g.stroke();
+  g.fillText('swing time to bottom (s) →',W/2-90,H-6); g.save(); g.translate(14,H/2+40); g.rotate(-Math.PI/2); g.fillText('est. mph →',0,0); g.restore();
+  const pts=swings.filter(s=>s.kind==='THROW'&&s.features.T_down);
+  if(!pts.length){ g.fillText('record throws to see the speed map',pad+20,H/2); $('scLegend').innerHTML=''; return; }
+  const xs=v=>pad+(Math.min(0.8,v)/0.8)*(W-pad-10), ys=v=>H-pad-((v-8)/16)*(H-pad-12);
+  pts.forEach(s=>{ g.fillStyle=LCOL[s.label]||'#fff'; g.beginPath(); g.arc(xs(s.features.T_down),ys(s.est.mph),7,0,7); g.fill();
+    // spin tick
+    g.strokeStyle=g.fillStyle; g.lineWidth=3; g.beginPath(); g.moveTo(xs(s.features.T_down),ys(s.est.mph)); g.lineTo(xs(s.features.T_down)+s.est.spin*22,ys(s.est.mph)-12); g.stroke(); });
+  const used=[...new Set(pts.map(s=>s.label))];
+  $('scLegend').innerHTML=used.map(l=>`<span><i style="background:${LCOL[l]}"></i>${l.replace('_',' ')}</span>`).join('')+'<span>tick = spin dir</span>';
+}
+function renderSwings(){
+  $('nSw').textContent=swings.length+' swings'; drawScatter();
+  $('swings').innerHTML = swings.slice().reverse().map(s=>`<div title="click to replay" data-id="${s.id}"><span style="color:${LCOL[s.label]}">#${s.id} ${s.label}</span><span>${s.kind==='THROW'?s.est.mph+' mph · '+(s.est.spin>0?'+':'')+s.est.spin:s.kind}</span></div>`).join('');
+  [...$('swings').children].forEach(d=>d.onclick=()=>replay(swings.find(s=>s.id==d.dataset.id)));
+}
+function download(name, text, type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
+const rawSession=[]; let rawDropped=0, latestLive=null, lastArrival=0, sourceName='waiting', expectedHz=200;
+const csv=SwingProtocol.csvCell;
+$('btnCsv').onclick=()=>{
+  let out='swing_id,label,player,target_mph,kind,t_ms,ax,ay,az,jx,jy,c,z\n';
+  swings.forEach(s=>s.samples.forEach(r=>out+=[s.id,s.label,s.player,s.target_mph,s.kind,...r].map(csv).join(',')+'\n'));
+  download(`swings_${Date.now()}.csv`,out,'text/csv');
+};
+$('btnRaw').onclick=()=>{
+  const keys=['t','ax','ay','az','jx','jy','c','z','protocol','status','errors','label','player','pc_utc','discontinuity'];
+  let out=keys.map(k=>csv(k==='t'?'t_ms':k)).join(',')+'\n';
+  rawSession.forEach(r=>out+=keys.map(k=>csv(r[k])).join(',')+'\n');
+  download(`swing-raw_${Date.now()}.csv`,out,'text/csv');
+};
+$('btnJson').onclick=()=>download(`swings_${Date.now()}.json`,JSON.stringify({calibration:cal,tuning:P,speed_model:'unfitted host estimate; not FPGA control',raw_dropped:rawDropped,raw:rawSession,swings},null,1),'application/json');
+function resetEstimator(z=false){Object.assign(S,{theta:0,omega:0,roll:0,mag:1,zPrev:!!z,phase:'AIM',swing:null,lastT:null,hist:[]});}
+let replaying=false;
+function replay(s){
+  if(!s||!s.samples.length||replaying)return;
+  if(S.swing||calCapture){flash('Finish live swing / calibration before replay');return;}
+  replaying=true;resetEstimator();
+  const rows=s.samples.slice(),t0=rows[0][0],start=performance.now();
+  (function step(){const now=performance.now()-start;
+    while(rows.length&&rows[0][0]-t0<=now){const r=rows.shift();process({t:r[0],ax:r[1],ay:r[2],az:r[3],jx:r[4],jy:r[5],c:r[6],z:r[7]});}
+    if(rows.length)requestAnimationFrame(step);
+    else{replaying=false;resetEstimator(latestLive?.z);showLast(s);}
+  })();
+}
+
+// Capture distinct arriving samples, never copies of a stale reading.
+let calCapture=null,rawDown=null,rawFwd=null;
+function captureStill(cb){
+  if(calCapture||replaying||S.swing)return;
+  if(!latestLive||performance.now()-lastArrival>150){$('calStat').textContent='Need live samples first';return;}
+  calCapture=[];$('calStat').textContent='hold still for 1 second…';
+  setTimeout(()=>{const buf=calCapture;calCapture=null;
+    if(buf.length<30||performance.now()-lastArrival>150){$('calStat').textContent='Too few fresh samples; retry';return;}
+    const m=[0,1,2].map(i=>buf.reduce((a,b)=>a+b[i],0)/buf.length);
+    const sd=Math.sqrt(buf.reduce((a,b)=>a+b.reduce((v,x,i)=>v+(x-m[i])**2,0),0)/buf.length);
+    if(sd>20){$('calStat').textContent=`Too much movement (${sd.toFixed(1)} counts); retry`;return;}
+    cb(m,sd,buf.length);
+  },1000);
+}
+function tryFinishCal(){
+  if(!rawDown||!rawFwd)return;
+  const gd=V.sub(rawDown,cal.zero),gf=V.sub(rawFwd,cal.zero),cpg=(V.len(gd)+V.len(gf))/2;
+  const ang=deg(Math.acos(Math.max(-1,Math.min(1,V.dot(V.norm(gd),V.norm(gf))))));
+  if(!(cpg>=120&&cpg<=320&&ang>=45&&ang<=135)){
+    cal.ok=false;$('calStat').textContent='Poses need ~90° separation; retry';return;
+  }
+  cal.cpg=cpg;$('cpg').value=cpg.toFixed(0);rebuildFrame(gd,gf);resetEstimator(latestLive?.z);
+  $('calStat').textContent=`✓ ${ang.toFixed(0)}° · ${cpg.toFixed(0)} counts/g`;
+}
+$('calDown').onclick=()=>captureStill((m,sd,n)=>{rawDown=m;$('calStat').textContent=`A: ${n} samples, noise ${sd.toFixed(1)}`;tryFinishCal();});
+$('calFwd').onclick=()=>captureStill((m,sd,n)=>{rawFwd=m;$('calStat').textContent=`B: ${n} samples, noise ${sd.toFixed(1)}`;tryFinishCal();});
+
+// ======================= serial =======================
+let port=null,reader=null,simTimer=null,connecting=false,closing=false;
+const protocol=new SwingProtocol.Stream();
+function setLink(ok,txt){$('linkdot').classList.toggle('ok',ok);$('linktxt').textContent=txt;}
+async function disconnect(){
+  closing=true;
+  if(reader){try{await reader.cancel();}catch(e){}return;}
+  if(port){try{await port.close();}catch(e){}port=null;}
+}
+$('btnConnect').onclick=async()=>{
+  if(port){await disconnect();return;}
+  if(connecting)return;
+  if(!navigator.serial){alert('Use Chrome or Edge at localhost (or open the file directly). Web Serial is unavailable here.');return;}
+  connecting=true;$('btnConnect').disabled=true;stopSim();
+  try{
+    const selected=await navigator.serial.requestPort();await selected.open({baudRate:Number($('baud').value)});port=selected;
+    protocol.reset();resetEstimator();latestLive=null;lastArrival=0;closing=false;S.rateCnt=0;S.rateT0=performance.now();
+    setLink(true,'USB serial open');$('btnConnect').textContent='Disconnect';$('btnConnect').disabled=false;$('baud').disabled=true;
+    reader=port.readable.getReader();const decoder=new TextDecoder();
+    while(!closing){const {value,done}=await reader.read();if(done)break;for(const sample of protocol.push(decoder.decode(value,{stream:true})))ingest(sample);}
+  }catch(e){if(!closing)setLink(false,e.name==='NotFoundError'?'No port selected':'Serial: '+e.message);}
+  finally{
+    if(reader){reader.releaseLock();reader=null;}
+    if(port){try{await port.close();}catch(e){}port=null;}
+    connecting=false;closing=false;resetEstimator();$('btnConnect').disabled=false;$('btnConnect').textContent='Connect FPGA';$('baud').disabled=false;
+    if($('linktxt').textContent==='USB serial open')setLink(false,'Disconnected');
+  }
+};
+navigator.serial?.addEventListener('disconnect',()=>{if(port)disconnect();});
+function parseLine(line){const s=protocol.sample(line);if(s)ingest(s);}
+function ingest(s){
+  if(s.discontinuity||sourceName!==s.protocol){resetEstimator(s.z);S.rateCnt=0;S.rateT0=performance.now();}
+  latestLive=s;lastArrival=performance.now();sourceName=s.protocol||'Simulator';expectedHz=s.expectedHz||200;S.rateCnt++;
+  S.samples.push(s);if(S.samples.length>20000)S.samples.splice(0,5000);
+  if(calCapture)calCapture.push([s.ax,s.ay,s.az]);
+  if(recording){rawSession.push({...s,label:$('label').value,player:$('player').value,pc_utc:new Date().toISOString()});
+    if(rawSession.length>200000){rawSession.splice(0,10000);rawDropped+=10000;}}
+  if(!replaying)process(s);
+}
+
+// ======================= simulator (no hardware) =======================
+function stopSim(){ simZ=0; if(simTimer){clearInterval(simTimer);simTimer=null;$('btnSim').classList.remove('on');} }
+$('btnSim').onclick=()=>{
+  if(port||connecting){flash('Disconnect FPGA before simulator');return;}
+  if(simTimer){stopSim();resetEstimator();setLink(false,'Not connected');return;}
+  resetEstimator();
+  $('btnSim').classList.add('on'); setLink(true,'Sim · hold SPACE');
+  let t=0, th=0, w=0, phase='rest', twist=0, z=0, swingT=0;
+  let simLast=performance.now();
+  simTimer=setInterval(()=>{ const nowS=performance.now(); let k=Math.min(40,Math.floor((nowS-simLast)/5)); simLast+=k*5; while(k-- >0){ t+=5;
+    if(phase==='rest'){ th+=(-th)*0.05; w=0; }
+    if(phase==='swing'){ swingT+=0.005;
+      // scripted backswing -> forward: theta(t) = A sin(...)
+      th = -1.2*Math.sin(Math.min(swingT,0.55)/0.55*Math.PI/2);
+      if(swingT>0.55){ const u=Math.min(1,(swingT-0.55)/0.35); th=-1.2+2.6*(0.5-0.5*Math.cos(u*Math.PI)); twist = simTwist*Math.min(1,u*1.5); }
+      w=(th-(simPrev??th))/0.005; simPrev=th;
+    }
+    // sensor model: specific force in arm frame = gravity + centripetal (along d) + tangential (along f)
+    const L=0.7, cent=w*w*L/9.81;
+    let ad=Math.cos(th)+cent, af=-Math.sin(th), as=0;
+    // apply wrist twist: rotate (af,as) about d
+    const c=Math.cos(twist), s_=Math.sin(twist); const af2=af*c-as*s_, as2=af*s_+as*c;
+    const g=V.add(V.add(V.mul(cal.d,ad),V.mul(cal.f,af2)),V.mul(cal.s,as2));
+    const clip=v=>Math.max(0,Math.min(1023,Math.round(v)));
+    const n=()=> (Math.random()-0.5)*4;
+    ingest({protocol:'Simulator',expectedHz:200,t, ax:clip(512+g[0]*cal.cpg+n()), ay:clip(512+g[1]*cal.cpg+n()), az:clip(512+g[2]*cal.cpg+n()), jx:128, jy:128, c:0, z:simZ});
+    if(simZ && phase==='rest'){ phase='swing'; swingT=0; simPrev=null; twist=0; simTwist=(Math.random()-0.5)*1.6; }
+    if(phase==='swing' && swingT>1.4){ phase='rest'; }
+  }},5);
+};
+let simZ=0, simPrev=null, simTwist=0;
+addEventListener('keydown',e=>{ if(simTimer&&e.code==='Space'&&!/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)){simZ=1;e.preventDefault();} });
+addEventListener('keyup',e=>{ if(e.code==='Space'){simZ=0;} });
+
+// ======================= 3D scene =======================
+const view=$('view');
+const renderer=new THREE.WebGLRenderer({antialias:true}); view.appendChild(renderer.domElement);
+renderer.setPixelRatio(devicePixelRatio);
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x1a1208); scene.fog=new THREE.Fog(0x1a1208,12,40);
+const cam=new THREE.PerspectiveCamera(50,1,0.05,100); cam.position.set(0.15,2.35,-4.6); cam.lookAt(0,0.2,12);
+scene.add(new THREE.HemisphereLight(0xfff1d6,0x553311,0.9));
+const sun=new THREE.DirectionalLight(0xffffff,0.8); sun.position.set(2,6,-3); scene.add(sun);
+
+// lane
+function laneTex(){
+  const c=document.createElement('canvas'); c.width=256; c.height=1024; const g=c.getContext('2d');
+  for(let i=0;i<39;i++){ const h=30+((i*37)%14); g.fillStyle=`hsl(${h},62%,${52+((i*13)%9)}%)`; g.fillRect(i*256/39,0,256/39+1,1024); }
+  g.fillStyle='rgba(0,0,0,.12)'; for(let i=0;i<39;i++) g.fillRect(i*256/39,0,1,1024);
+  g.fillStyle='#3a2210'; [5,10,15,20,25,30,35].forEach((b,k)=>{const x=b*256/39,y=300+Math.abs(k-3)*40;g.beginPath();g.moveTo(x,y-14);g.lineTo(x-5,y+6);g.lineTo(x+5,y+6);g.fill();});
+  g.fillStyle='#222'; [3,8,13,19,25,30,35].forEach(b=>{g.beginPath();g.arc(b*256/39,960,3,0,7);g.fill();});
+  const t=new THREE.CanvasTexture(c); t.anisotropy=8; return t;
+}
+const lane=new THREE.Mesh(new THREE.PlaneGeometry(1.06,18.3),new THREE.MeshStandardMaterial({map:laneTex(),roughness:0.35,metalness:0.05}));
+lane.rotation.x=-Math.PI/2; lane.position.set(0,0,9.15); scene.add(lane);
+const approach=new THREE.Mesh(new THREE.PlaneGeometry(3,4.6),new THREE.MeshStandardMaterial({color:0xd9a05a,roughness:0.5}));
+approach.rotation.x=-Math.PI/2; approach.position.set(0,-0.001,-2.3); scene.add(approach);
+const foul=new THREE.Mesh(new THREE.PlaneGeometry(3,0.02),new THREE.MeshBasicMaterial({color:0x111111})); foul.rotation.x=-Math.PI/2; foul.position.set(0,0.001,0); scene.add(foul);
+[-1,1].forEach(sd=>{const gt=new THREE.Mesh(new THREE.CylinderGeometry(0.12,0.12,18.3,12,1,true,0,Math.PI),new THREE.MeshStandardMaterial({color:0x2b2b30,side:THREE.DoubleSide,metalness:0.6,roughness:0.3}));gt.rotation.x=Math.PI/2;gt.rotation.z=Math.PI;gt.position.set(sd*0.65,0.12,9.15);scene.add(gt);});
+// pins
+const pinMat=new THREE.MeshStandardMaterial({color:0xf5f5f0,roughness:0.3});
+const pinPts=[]; [[0,0],[0.08,0],[0.1,0.06],[0.06,0.15],[0.035,0.24],[0.06,0.3],[0.06,0.34],[0.04,0.38],[0,0.38]].forEach(p=>pinPts.push(new THREE.Vector2(p[0],p[1])));
+const pinGeo=new THREE.LatheGeometry(pinPts,16);
+const pins=[]; const pinXY=[[0,0],[-.15,.26],[.15,.26],[-.3,.53],[0,.53],[.3,.53],[-.46,.79],[-.15,.79],[.15,.79],[.46,.79]];
+pinXY.forEach(([x,z])=>{const m=new THREE.Mesh(pinGeo,pinMat); m.position.set(x,0,18.29+z); scene.add(m); pins.push(m);});
+
+// transparent mannequin (like the Wii ghost bowler)
+const ghost=new THREE.MeshStandardMaterial({color:0xffd6c0,transparent:true,opacity:0.38,roughness:0.6,depthWrite:false});
+const shirt=new THREE.MeshStandardMaterial({color:0xe8e8e8,transparent:true,opacity:0.38,depthWrite:false});
+const man=new THREE.Group(); man.position.set(0.22,0,-1.2); scene.add(man);
+function cap(r,len,mat){const g=new THREE.Group();const c=new THREE.Mesh(new THREE.CylinderGeometry(r,r*0.9,len,14),mat);c.position.y=-len/2;g.add(c);const s=new THREE.Mesh(new THREE.SphereGeometry(r,14,10),mat);g.add(s);const e=new THREE.Mesh(new THREE.SphereGeometry(r*0.9,14,10),mat);e.position.y=-len;g.add(e);return g;}
+const hips=new THREE.Group(); hips.position.y=0.95; man.add(hips);
+const torso=new THREE.Mesh(new THREE.CylinderGeometry(0.19,0.15,0.55,16),shirt); torso.position.y=0.3; hips.add(torso);
+const head=new THREE.Mesh(new THREE.SphereGeometry(0.12,18,14),ghost); head.position.y=0.72; hips.add(head);
+[-1,1].forEach(sd=>{const leg=cap(0.07,0.9,ghost); leg.position.set(sd*0.1,0,0); leg.rotation.x= sd>0?-0.25:0.35; hips.add(leg);});
+const shoulder=new THREE.Group(); shoulder.position.set(-0.22,0.52,0); hips.add(shoulder);
+const upper=cap(0.055,0.32,ghost); shoulder.add(upper);
+const elbow=new THREE.Group(); elbow.position.y=-0.32; upper.add(elbow);
+const fore=cap(0.048,0.3,ghost); elbow.add(fore);
+const wrist=new THREE.Group(); wrist.position.y=-0.3; fore.add(wrist);
+const hand=new THREE.Mesh(new THREE.BoxGeometry(0.09,0.1,0.04),ghost); hand.position.y=-0.05; wrist.add(hand);
+const thumb=new THREE.Mesh(new THREE.BoxGeometry(0.02,0.05,0.02),new THREE.MeshStandardMaterial({color:0xff7040,transparent:true,opacity:0.7})); thumb.position.set(0.05,-0.04,-0.03); wrist.add(thumb); // shows wrist roll
+const ballMat=new THREE.MeshStandardMaterial({color:0x2f5bd3,roughness:0.2,metalness:0.2,transparent:true,opacity:0.85});
+const ball=new THREE.Mesh(new THREE.SphereGeometry(0.108,24,18),ballMat); ball.position.set(0,-0.16,0); wrist.add(ball);
+const leftArm=cap(0.05,0.62,ghost); leftArm.position.set(0.22,0.52,0); leftArm.rotation.set(-0.25,0,0.45); hips.add(leftArm);
+// shadow
+const shadow=new THREE.Mesh(new THREE.CircleGeometry(0.45,24),new THREE.MeshBasicMaterial({color:0,transparent:true,opacity:0.25})); shadow.rotation.x=-Math.PI/2; shadow.position.set(0.22,0.002,-1.2); scene.add(shadow);
+
+// thrown ball
+let flying=null;
+const flyBall=new THREE.Mesh(new THREE.SphereGeometry(0.108,24,18),ballMat.clone()); flyBall.visible=false; scene.add(flyBall);
+function launchBall(mph,spin){
+  const p=new THREE.Vector3(); ball.getWorldPosition(p);
+  flying={x:p.x,z:Math.max(p.z,-0.2),vz:mph*0.447,vx:0,spin, t:0}; flyBall.position.set(flying.x,0.108,flying.z); flyBall.visible=true; ball.visible=false;
+  pins.forEach(pn=>{pn.rotation.set(0,0,0);pn.userData.v=null;});
+}
+function stepBall(dt){
+  if(!flying) return;
+  const f=flying; f.t+=dt;
+  const oil = f.z<12 ? 0.04 : 0.2;
+  f.vx += f.spin*oil*9.81*1.3*dt;  // toy hook model for visualisation only
+  f.x+=f.vx*dt; f.z+=f.vz*dt; f.vz*=1-0.01*dt;
+  if(Math.abs(f.x)>0.53){ f.x=Math.sign(f.x)*0.62; f.vx=0; }
+  flyBall.position.set(f.x,0.108,f.z); flyBall.rotation.x+=f.vz*dt/0.108;
+  pins.forEach(pn=>{ const dx=pn.position.x-f.x, dz=pn.position.z-f.z; if(!pn.userData.v && Math.hypot(dx,dz)<0.17 && Math.abs(f.x)<0.55){ pn.userData.v={rx:dz*6,rz:-dx*6}; } });
+  pins.forEach(pn=>{ const v=pn.userData.v; if(v){ pn.rotation.x=Math.min(Math.PI/2,pn.rotation.x+v.rx*dt*4); pn.rotation.z=Math.max(-Math.PI/2,Math.min(Math.PI/2,pn.rotation.z+v.rz*dt*4)); } });
+  if(f.z>20||f.t>8){ flying=null; flyBall.visible=false; ball.visible=true; setTimeout(()=>pins.forEach(pn=>{pn.rotation.set(0,0,0);pn.userData.v=null;}),1500); }
+  cam.position.z = Math.min(14, -3 + f.z*0.75); cam.lookAt(0,0.6,Math.min(19,f.z+4));
+}
+function flash(txt){const b=$('big'); b.textContent=txt; b.style.opacity=1; clearTimeout(flash.t); flash.t=setTimeout(()=>b.style.opacity=0,1800);}
+
+// ======================= plot =======================
+const pc=$('plot'), pg=pc.getContext('2d');
+function drawPlot(){
+  const W=pc.width,H=pc.height; pg.clearRect(0,0,W,H);
+  pg.strokeStyle='#30363d'; pg.beginPath(); pg.moveTo(0,H/2); pg.lineTo(W,H/2); pg.stroke();
+  const n=S.hist.length; if(!n) return; const xs=i=>i/(600-1)*W;
+  // saturation bands + Z
+  S.hist.forEach((h,i)=>{ if(h.z){pg.fillStyle='rgba(63,185,80,.15)';pg.fillRect(xs(i),0,W/600+1,H);} if(h.sat){pg.fillStyle='rgba(200,200,200,.35)';pg.fillRect(xs(i),H-8,W/600+1,8);} });
+  const line=(fn,col,scale,off)=>{pg.strokeStyle=col;pg.lineWidth=2.5;pg.beginPath();S.hist.forEach((h,i)=>{const y=off-fn(h)*scale;i?pg.lineTo(xs(i),y):pg.moveTo(xs(i),y)});pg.stroke();};
+  line(h=>h.mag,'#f0a64b',H/4,H); // 0..4 g
+  pg.strokeStyle='rgba(240,166,75,.3)';pg.setLineDash([4,4]);pg.beginPath();pg.moveTo(0,H-H/4);pg.lineTo(W,H-H/4);pg.stroke();pg.setLineDash([]);
+  line(h=>h.theta,'#58a6ff',H/7,H/2);
+  line(h=>h.roll,'#d2a8ff',H/7,H/2);
+}
+
+// ======================= main loop =======================
+function resize(){const w=view.clientWidth,h=view.clientHeight;renderer.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix();}
+addEventListener('resize',resize); resize();
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(0.05,(now-last)/1000); last=now;
+  // pose arm: theta about the shoulder's x-axis (+ forward), slight elbow bend on backswing, wrist roll about forearm axis
+  shoulder.rotation.x = -S.theta;
+  elbow.rotation.x = S.theta<0 ? 0.15 : -0.05;
+  wrist.rotation.y = S.roll;
+  hips.rotation.x = Math.max(0, Math.sin(S.theta))*0.35 + 0.08;
+  stepBall(dt);
+  if(!flying){ cam.position.lerp(new THREE.Vector3(0.15,2.35,-4.6),0.05); cam.lookAt(0,0.2,12); }
+  renderer.render(scene,cam);
+  drawPlot();
+  if(now-S.rateT0>1000){ S.rate=Math.round(S.rateCnt*1000/(now-S.rateT0)); S.rateCnt=0; S.rateT0=now; }
+  const w=S.swing;
+  $('rateTxt').textContent=S.rate+' Hz'; $('rateTxt').style.color=(port||simTimer)&&S.rate<expectedHz*0.75?'var(--bad)':'var(--dim)';
+  $('streamInfo').textContent=`${sourceName} · ${lastArrival&&now-lastArrival<250?'live':'NO FRESH DATA — check SW0 / controller'} · ${rawSession.length} raw rows${rawDropped?' · '+rawDropped+' older rows dropped':''} · ${protocol.rejected} rejected lines`;
+  const r=latestLive;if(r){$('rawInfo').textContent=`X ${r.ax} Y ${r.ay} Z ${r.az} · J ${r.jx??'—'},${r.jy??'—'} · C ${r.c}`;const f=r.fpga;$('fpgaInfo').textContent=f?`FPGA stage ${f.stage} / phase ${f.phase} · ready ${f.ready} · armed ${f.z_armed} · power ${f.power} · I²C errors ${r.errors}`:'FPGA state not included in this stream';}
+  $('tMag').textContent=S.mag.toFixed(2); $('tArm').textContent=deg(S.theta).toFixed(0)+'°'; $('tRoll').textContent=deg(S.roll).toFixed(0)+'°';
+  $('tZ').textContent=S.zPrev?'HELD':'–'; $('tZ').style.color=S.zPrev?'var(--ok)':'var(--dim)';
+  const st = w ? (w.relT?'REL':(w.phase==='SWING'?'FORWARD_DOWN':w.phase)) : 'AIM';
+  document.querySelectorAll('#state span').forEach(e=>e.classList.toggle('on',e.dataset.s===st));
+  requestAnimationFrame(frame);
+}
+drawScatter();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

@@ -23,7 +23,8 @@ cases={
 'nunchuk_swing_tb':[root/'rtl/nunchuk_swing.sv',root/'rtl/bowling_motion.sv',root/'sim/nunchuk_swing_tb.sv'],
 'bowling_match_tb':[root/'rtl/bowling_motion.sv',root/'sim/bowling_match_tb.sv'],
 'accel_display_tb':[flat,root/'rtl/accel_display.sv',root/'sim/accel_display_tb.sv'],
-'swing_telemetry_tb':[root/'rtl/swing_telemetry.sv',root/'sim/swing_telemetry_tb.sv']}
+'swing_telemetry_tb':[root/'rtl/swing_telemetry.sv',root/'sim/swing_telemetry_tb.sv'],
+'nunchuk_uart_logger_tb':[root/'rtl/nunchuk_uart_logger.sv',root/'sim/nunchuk_uart_logger_tb.sv']}
 results={}
 for name,files in cases.items():
     artifact=os.path.relpath(output/(name+'.vvp')).replace(os.sep,'/')
