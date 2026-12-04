@@ -262,7 +262,7 @@ module bowling_game
             rack <= 10'h3FF; bowler_x <= 0; aim <= 0; cam_y <= CAM_SETUP_Y; cam_h <= 16'd15360;
             cam_target <= CAM_SETUP_Y; cam_h_target <= 16'd15360; pin_view <= 0;
             display_hold <= 0; rng <= 32'h1D2B_7A41; idle_frames <= 0; timer <= 0; anim <= 0;
-            last_mph10 <= 0; last_spin <= 0; last_quality <= 0; pins_this_ball <= 0;
+            last_quality <= 0; pins_this_ball <= 0;
             step_cool <= 0; steps_left <= 0; dry <= 0; plan_done <= 0; adapt_x <= 0;
             c_prev <= 0; z_prev <= 0; b_prev <= 0; sx_prev_r <= 0; sx_prev_l <= 0; sy_prev_u <= 0; sy_prev_d <= 0;
             rolling_audio <= 0; hit_seen <= 0; replayed <= 0; sc_p <= 0;

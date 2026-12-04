@@ -131,7 +131,7 @@ module bowling_top(
     end
 
     wire game_ce = drawX == 10'd0 && drawY == 10'd480;
-    logic nunchuk_valid, sample_tick, c_down, z_down, z_armed;
+    logic nunchuk_valid, sample_tick, c_down, z_down;
     logic [7:0] joy_x, joy_y;
     logic [15:0] packet_errors;
     logic [9:0] accel_x, accel_y, accel_z;
@@ -151,99 +151,131 @@ module bowling_top(
         .right_segments(hex_segB), .right_grid(hex_gridB)
     );
 
-    logic [2:0] swing_phase;
-    logic [1:0] forward_axis;
-    logic forward_negative;
-    logic signed [10:0] forward_accel;
-    logic signed [15:0] forward_velocity;
-    logic [15:0] telemetry_frame;
-    always_ff @(posedge pix_clk) begin
-        if (game_reset_pipe[1]) telemetry_frame<=0;
-        else if (game_ce) telemetry_frame<=telemetry_frame+1'b1;
-    end
-    logic swing_ready, swing_ok;
-    logic [5:0] swing_power;
-    logic [2:0] swing_spin;
-    logic [1:0] swing_strength;
-    logic [2:0] stage, spin_mode;
-    logic [4:0] angle;
-    logic [5:0] power, score;
-    logic [1:0] frame_no, ball_pose;
-    logic second_ball, gutter;
-    logic signed [9:0] lane_x;
-    logic [8:0] depth;
-    logic [9:0] standing;
-    logic [19:0] pin_poses;
-    logic [69:0] pin_slide_x, pin_slide_z;
-    logic [9:0] pin_mirror;
-    logic [2:0] gutter_drop;
-    logic cpu_mode, player_two;
-    logic [1:0] cpu_level;
-    logic [5:0] score_two;
-    logic [3:0] shot_pins;
-    logic [1:0] result_cue;
-    logic rolling_audio, audio_pwm;
+    // ------------------------------------------------------------ swing detector
+    logic swing_enable, throw_pulse, drop_pulse, cancel_pulse;
+    logic [16:0] sw_speed;
+    logic signed [7:0] sw_spin, sw_pull, roll_live;
+    logic [1:0] sw_quality, sw_state;
+    logic [5:0] sw_power, power_live;
+    logic [9:0] mag_live, g_mag;
     nunchuk_swing swing (
-        .clk(pix_clk), .rst(game_reset_pipe[1]), .game_ce(game_ce),
-        .enable(stage == 3'd3 && !(cpu_mode && player_two)),
-        .valid(nunchuk_valid), .sample_tick(sample_tick), .z_down(z_down), .c_down(c_down),
+        .clk(pix_clk), .rst(game_reset_pipe[1]), .enable(swing_enable),
+        .valid(nunchuk_valid), .sample_tick(sample_tick), .z_down(z_down), .joy_x(joy_x),
         .accel_x(accel_x), .accel_y(accel_y), .accel_z(accel_z),
-        .ready(swing_ready), .shot_ok(swing_ok), .power(swing_power),
-        .spin_mode(swing_spin), .spin_strength(swing_strength),
-        .phase(swing_phase), .forward_axis(forward_axis), .forward_negative(forward_negative),
-        .forward_accel(forward_accel), .forward_velocity(forward_velocity)
+        .throw_pulse(throw_pulse), .drop_pulse(drop_pulse), .cancel_pulse(cancel_pulse),
+        .speed(sw_speed), .spin(sw_spin), .pull(sw_pull), .quality(sw_quality), .power(sw_power),
+        .swing_state(sw_state), .power_live(power_live), .mag_live(mag_live), .roll_live(roll_live),
+        .g_mag(g_mag)
     );
+
+    // ------------------------------------------------------------ physics engine
+    logic ph_start, ph_step, ph_busy, ph_done, ph_ball_active, ph_gutter, ph_entry_valid;
+    logic ev_ball_hit, ev_pin_fall, ev_wall;
+    logic signed [31:0] ph_x0, ph_oil, ph_ball_x, ph_ball_y, ph_entry_x;
+    logic signed [6:0] ph_angle;
+    logic [16:0] ph_speed;
+    logic signed [7:0] ph_spin;
+    logic [15:0] ph_seed;
+    logic [9:0] ph_standing, ph_mask;
+    logic signed [15:0] ph_spin_q;
+    logic signed [31:0] pin_x [0:9], pin_y [0:9];
+    logic [2:0] pin_state [0:9];
+    logic [11:0] pin_tilt [0:9];
+    logic signed [15:0] pin_ux [0:9], pin_uy [0:9];
+    bowling_physics physics (
+        .clk(pix_clk), .rst(game_reset_pipe[1]), .start(ph_start), .step(ph_step),
+        .x0(ph_x0), .angle(ph_angle), .speed(ph_speed), .spin_in(ph_spin), .seed(ph_seed),
+        .standing_in(ph_standing), .oil_end(ph_oil), .busy(ph_busy), .done(ph_done),
+        .ball_x(ph_ball_x), .ball_y(ph_ball_y), .ball_active(ph_ball_active), .gutter(ph_gutter),
+        .spin_q(ph_spin_q), .pin_x(pin_x), .pin_y(pin_y), .pin_state(pin_state), .pin_tilt(pin_tilt),
+        .pin_ux(pin_ux), .pin_uy(pin_uy), .standing_mask(ph_mask), .entry_x(ph_entry_x),
+        .entry_valid(ph_entry_valid), .ev_ball_hit(ev_ball_hit), .ev_pin_fall(ev_pin_fall), .ev_wall(ev_wall)
+    );
+
+    // ------------------------------------------------------------ game
+    logic [3:0] stage, frame, banner, pins_this_ball;
+    logic display_hold, player, cpu_turn, rolling_audio, audio_pwm;
+    logic signed [31:0] cam_y, bowler_x;
+    logic [15:0] cam_h;
+    logic signed [6:0] aim;
+    logic [1:0] mode, cpu_level, oil_sel, menu_row, ball_no, last_quality, result_cue;
+    logic [7:0] last_mph10, anim;
+    logic signed [7:0] last_spin;
+    logic [9:0] rack;
+    logic [3:0]  marks [0:1][0:29];
+    logic [11:0] tot_bcd [0:1][0:9];
+    logic [9:0]  tot_ok [0:1];
+    logic [8:0]  total [0:1];
+    bowling_game game (
+        .clk(pix_clk), .rst(game_reset_pipe[1]), .game_ce(game_ce), .buttons(play_buttons),
+        .nunchuk_valid(nunchuk_valid), .c_down(c_down), .z_down(z_down), .joy_x(joy_x), .joy_y(joy_y),
+        .swing_enable(swing_enable), .throw_pulse(throw_pulse), .drop_pulse(drop_pulse),
+        .cancel_pulse(cancel_pulse), .sw_speed(sw_speed), .sw_spin(sw_spin), .sw_pull(sw_pull),
+        .sw_quality(sw_quality), .sw_state(sw_state),
+        .ph_start(ph_start), .ph_step(ph_step), .ph_x0(ph_x0), .ph_angle(ph_angle), .ph_speed(ph_speed),
+        .ph_spin(ph_spin), .ph_seed(ph_seed), .ph_standing(ph_standing), .ph_oil(ph_oil),
+        .ph_busy(ph_busy), .ph_done(ph_done), .ph_mask(ph_mask), .ph_ball_active(ph_ball_active),
+        .ph_gutter(ph_gutter), .ph_ball_y(ph_ball_y), .ph_entry_x(ph_entry_x),
+        .ph_entry_valid(ph_entry_valid), .ev_ball_hit(ev_ball_hit),
+        .stage(stage), .display_hold(display_hold), .cam_y(cam_y), .cam_h(cam_h), .bowler_x(bowler_x),
+        .aim(aim), .mode(mode), .cpu_level(cpu_level), .oil_sel(oil_sel), .menu_row(menu_row),
+        .player(player), .cpu_turn(cpu_turn), .frame(frame), .ball_no(ball_no), .banner(banner),
+        .last_mph10(last_mph10), .last_spin(last_spin), .last_quality(last_quality),
+        .pins_this_ball(pins_this_ball), .rack(rack), .anim(anim), .marks(marks), .tot_bcd(tot_bcd),
+        .tot_ok(tot_ok), .total(total), .rolling_audio(rolling_audio), .result_cue(result_cue)
+    );
+
     (* ASYNC_REG="TRUE" *) logic [1:0] telemetry_switch;
     always_ff @(posedge pix_clk) begin
         if (game_reset_pipe[1]) telemetry_switch<=0;
         else telemetry_switch<={telemetry_switch[0],accel_debug};
     end
     assign uart_rtl_0_txd=telemetry_switch[1] ? telemetry_txd : mb_uart_txd;
-    swing_telemetry telemetry (
-        .clk(pix_clk), .rst(game_reset_pipe[1]), .frame_ce(game_ce),
-        .values({telemetry_frame, 6'd0,accel_x, 6'd0,accel_y, 6'd0,accel_z,
-                 14'd0,c_down,z_down, 13'd0,stage, 13'd0,swing_phase,
-                 13'd0,nunchuk_valid,swing_ready,swing_ok,
-                 14'd0,forward_axis, 15'd0,forward_negative,
-                 {{5{forward_accel[10]}},forward_accel}, forward_velocity,
-                 10'd0,swing_power, 13'd0,swing_spin, 14'd0,swing_strength,
-                 packet_errors[13:0],1'b0,z_armed}), .tx(telemetry_txd)
+    // SW0 ON: accepted Nunchuk samples for SwingLab, approximately 200 Hz.
+    // status: stage, swing state, link, Z, live power, live roll, |a|/4.
+    nunchuk_uart_logger #(.CLK_HZ(25_200_000), .BAUD(115_200)) telemetry (
+        .clk(pix_clk), .rst(game_reset_pipe[1]), .sample_valid(sample_tick),
+        .ax(accel_x), .ay(accel_y), .az(accel_z), .jx(joy_x), .jy(joy_y),
+        .c_btn(c_down), .z_btn(z_down),
+        .status({stage, sw_state, nunchuk_valid, z_down, power_live, roll_live, mag_live[9:2], 2'b00}),
+        .packet_errors(packet_errors), .uart_txd(telemetry_txd)
     );
     assign spkl = audio_pwm;
     assign spkr = audio_pwm;
     bowling_audio audio (
         .clk(pix_clk), .rst(game_reset_pipe[1]), .rolling(rolling_audio),
-        .music_enable(stage != 3'd7), .result_cue(result_cue), .pwm(audio_pwm)
+        .music_enable(stage != 4'd7 && stage != 4'd2 && stage != 4'd4), .result_cue(result_cue), .pwm(audio_pwm)
     );
 
-    // Match the one-cycle latency of the three sprite/background ROM reads.
+    // ------------------------------------------------------------ video
+    localparam int LAT = 5;
+    logic [2:0] sync_pipe [0:LAT-1];
     always_ff @(posedge pix_clk) begin
-        {hsync_rgb,vsync_rgb,vde_rgb} <= {hsync,vsync,vde};
+        sync_pipe[0] <= {hsync, vsync, vde};
+        for (int i = 1; i < LAT; i++) sync_pipe[i] <= sync_pipe[i-1];
     end
+    assign {hsync_rgb, vsync_rgb, vde_rgb} = sync_pipe[LAT-1];
 
-    bowling_motion motion (
-        .swing_ready(swing_ready), .swing_ok(swing_ok), .swing_power(swing_power),
-        .swing_spin(swing_spin), .swing_strength(swing_strength),
-        .clk(pix_clk), .rst(game_reset_pipe[1]), .game_ce(game_ce), .buttons(play_buttons),
-        .nunchuk_valid(nunchuk_valid), .joy_x(joy_x), .c_down(c_down), .z_down(z_down), .z_armed(z_armed),
-        .stage(stage), .spin_mode(spin_mode), .angle(angle), .power(power), .score(score),
-        .frame_no(frame_no), .second_ball(second_ball), .gutter(gutter), .lane_x(lane_x),
-        .depth(depth), .ball_pose(ball_pose), .standing(standing), .pin_poses(pin_poses),
-        .pin_slide_x(pin_slide_x), .pin_slide_z(pin_slide_z), .pin_mirror(pin_mirror), .gutter_drop(gutter_drop),
-        .cpu_mode(cpu_mode), .player_two(player_two), .cpu_level(cpu_level), .score_two(score_two),
-        .shot_pins(shot_pins), .rolling_audio(rolling_audio), .result_cue(result_cue)
+    logic [9:0] standing_view;
+    logic [1:0] hud_mode;
+    logic [11:0] hud_rgb;
+    wire [1:0] ball_color = mode == 3 ? (player ? 2'd3 : 2'd2) : (mode == 2 && player) ? 2'd2 : {1'b0, player};
+    bowling_hud hud (
+        .clk(pix_clk), .draw_x(drawX), .draw_y(drawY), .stage(stage), .mode(mode), .cpu_level(cpu_level),
+        .oil_sel(oil_sel), .menu_row(menu_row), .player(player), .cpu_turn(cpu_turn), .frame(frame),
+        .ball_no(ball_no), .banner(banner), .last_mph10(last_mph10), .last_spin(last_spin),
+        .last_quality(last_quality), .pins_this_ball(pins_this_ball), .anim(anim), .marks(marks),
+        .tot_bcd(tot_bcd), .tot_ok(tot_ok), .sw_state(sw_state), .power_live(power_live),
+        .roll_live(roll_live), .nunchuk_valid(nunchuk_valid), .standing(standing_view),
+        .hud_mode(hud_mode), .hud_rgb(hud_rgb)
     );
     bowling_renderer renderer (
-        .swing_ready(swing_ready), .swing_ok(swing_ok), .swing_phase(swing_phase),
-        .clk(pix_clk), .draw_x(drawX), .draw_y(drawY), .nunchuk_valid(nunchuk_valid), .z_armed(z_armed),
-        .stage(stage), .spin_mode(spin_mode), .angle(angle), .power(power), .score(score),
-        .frame_no(frame_no), .second_ball(second_ball), .gutter(gutter), .lane_x(lane_x),
-        .depth(depth), .ball_pose(ball_pose), .standing(standing), .pin_poses(pin_poses),
-        .pin_slide_x(pin_slide_x), .pin_slide_z(pin_slide_z), .pin_mirror(pin_mirror), .gutter_drop(gutter_drop),
-        .cpu_mode(cpu_mode), .player_two(player_two), .cpu_level(cpu_level), .score_two(score_two),
-        .shot_pins(shot_pins), .red(red), .green(green), .blue(blue)
+        .clk(pix_clk), .rst(game_reset_pipe[1]), .draw_x(drawX), .draw_y(drawY), .frame_ce(game_ce),
+        .hold(display_hold), .ball_x(ph_ball_x), .ball_y(ph_ball_y), .ball_active(ph_ball_active),
+        .gutter(ph_gutter), .spin_q(ph_spin_q), .pin_x(pin_x), .pin_y(pin_y), .pin_state(pin_state),
+        .pin_tilt(pin_tilt), .pin_ux(pin_ux), .pin_uy(pin_uy), .stage(stage), .cam_y(cam_y), .cam_h(cam_h),
+        .bowler_x(bowler_x), .aim(aim), .oil_end(ph_oil), .aim_show(stage == 4'd1 && !cpu_turn),
+        .ball_color(ball_color), .sw_state(sw_state), .anim(anim), .standing_view(standing_view),
+        .hud_mode(hud_mode), .hud_rgb(hud_rgb), .red(red), .green(green), .blue(blue)
     );
 endmodule
-
-
-
