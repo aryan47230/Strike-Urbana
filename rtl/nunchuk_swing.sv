@@ -1,234 +1,345 @@
-// AI-assisted Strike-Urbana. Raw ADC-count features, evaluated at the 60 Hz game tick.
-// Calibration learns gravity and the first sustained forward surge (hold C, push
-// forward from rest, release C). Short signed integration rejects a backswing's
-// positive braking pulse; this is an effort/gesture estimate rather than tracking.
-module nunchuk_swing #(
-    parameter integer FORWARD_THRESHOLD = 24,
-    parameter integer VELOCITY_THRESHOLD = 120,
-    parameter integer RELEASE_FRAMES = 15
-) (
-    input logic clk, rst, game_ce, enable, valid, sample_tick, z_down, c_down,
-    input logic [9:0] accel_x, accel_y, accel_z,
-    output logic ready, shot_ok,
-    output logic [5:0] power,
-    output logic [2:0] spin_mode,
-    output logic [1:0] spin_strength,
-    output logic [2:0] phase,
-    output logic [1:0] forward_axis,
-    output logic forward_negative,
-    output logic signed [10:0] forward_accel,
-    output logic signed [15:0] forward_velocity
+// AI-assisted Strike-Urbana v2 swing detector (rewrite). Cite per course policy.
+//
+// Wii-style control: hold Z (grip), swing back, swing forward, let go of Z.
+// No C button and no "learn the forward axis" calibration.
+//
+// Everything is axis-independent, so it does not matter how the Nunchuk is held:
+//  * |a| = sqrt(ax^2+ay^2+az^2) about the 512 zero. At rest |a| = 1 g (about 207
+//    counts in the team's logs). At the bottom of a pendulum swing the along-arm
+//    reading is g + v^2/r, so the peak excess (|a| - g) measures hand speed^2.
+//    Ball speed = isqrt(excess) mapped to 12..22 mph, plus a bonus for samples
+//    that hit the ADC rail (the Nunchuk clips near 2 g per axis).
+//  * Spin is the wrist roll angle atan2(ax, az) of the vector measured while the
+//    arm is loaded (excess > 0.3 g), averaged over the last 8 such samples. It is
+//    compared with a straight-release centre and with the roll at the start of the
+//    forward swing (the "doorknob" twist).
+//  * Releasing Z with no forward swing cancels (no throw). Releasing after the grip
+//    orientation changed (backswing) but before the forward surge drops the ball.
+// Each accepted 200 Hz sample runs a short sequential datapath (one multiplier,
+// bit-serial sqrt and CORDIC); it takes about 60 clocks.
+module nunchuk_swing
+    import bowling_pkg::*;
+(
+    input  logic clk, rst,
+    input  logic enable,              // a human player may throw now
+    input  logic valid, sample_tick, z_down,
+    input  logic [7:0] joy_x,
+    input  logic [9:0] accel_x, accel_y, accel_z,
+    // throw result (one-cycle pulses; parameters held until the next result)
+    output logic throw_pulse, drop_pulse, cancel_pulse,
+    output logic [16:0] speed,        // Q16 inches per 240 Hz substep
+    output logic signed [7:0] spin,   // + hooks left (toward -x)
+    output logic signed [7:0] pull,   // late-release angle offset, aim steps
+    output logic [1:0] quality,       // 0 perfect, 1 early (lofted), 2 late
+    output logic [5:0] power,         // 0..63 display of the last throw speed
+    // live feedback for the HUD / telemetry
+    output logic [1:0] swing_state,   // 0 idle, 1 grip, 2 forward swing
+    output logic [5:0] power_live,    // 0..63 from the peak so far
+    output logic [9:0] mag_live,      // |a| in counts
+    output logic signed [7:0] roll_live,
+    output logic [9:0] g_mag          // learned 1 g magnitude
 );
-    logic fresh, lost;
-    logic [2:0] stale;
-    logic gravity_ready, direction_ready, learning, learned_candidate;
-    logic [4:0] calibration;
-    logic [13:0] sum [0:2];
-    logic [9:0] previous [0:2], baseline [0:2], raw [0:2];
-    logic signed [10:0] filtered [0:2], delta [0:2], next_filter [0:2];
-    logic [10:0] absolute [0:2];
-    logic stable_sample, held;
-    logic [7:0] hold_age;
-    logic [3:0] release_age;
-    logic [1:0] forward_count, learning_count, candidate_axis;
-    logic candidate_negative;
-    logic forward_confirmed, velocity_overflow;
-    logic [10:0] peak_forward;
-    logic [15:0] forward_effort;
-    logic signed [13:0] lateral_history [0:3];
-    logic signed [13:0] lateral_sum, next_lateral_sum;
-    logic signed [10:0] lateral_value, lateral_average;
-    logic [10:0] lateral_size;
-    logic signed [16:0] velocity_sum;
-    logic signed [15:0] next_velocity;
-    logic [15:0] mapped_power;
-    logic [1:0] dominant_axis;
-    wire usable = valid && !lost && stale < 3;
+    localparam logic [1:0] S_IDLE = 2'd0, S_GRIP = 2'd1, S_FWD = 2'd2;
+    localparam logic signed [12:0] CORDIC_ATAN [0:9] = '{13'sd512, 13'sd302, 13'sd160, 13'sd81, 13'sd41,
+                                                         13'sd20, 13'sd10, 13'sd5, 13'sd3, 13'sd1};
+    typedef enum logic [4:0] {
+        E_IDLE, E_SQ0, E_SQ1, E_SQ2, E_SQRT, E_CH0, E_CH1, E_CH2, E_ROLL_INIT, E_ROLL,
+        E_PK_INIT, E_PK_SQRT, E_UPDATE, E_REL_INIT, E_REL_ROLL, E_REL_SPEED_INIT,
+        E_REL_SPEED, E_REL_DONE
+    } eng_t;
+    eng_t eng;
 
-    function automatic logic [10:0] abs_value(input logic signed [10:0] value);
-        return value < 0 ? 11'(-value) : 11'(value);
+    // ------------------------------------------------------------ sample registers
+    logic signed [10:0] cx, cy, cz, gx0, gy0, gz0;
+    logic signed [10:0] wx [0:7], wz [0:7];
+    logic signed [14:0] sum_x, sum_z;
+    logic [3:0] win_n;
+    logic [20:0] m2, chord2, sq_v, sq_r, sq_bit;
+    logic [3:0] it;
+    logic signed [10:0] ex, ex_prev, ex_last, peak_ex;
+    logic signed [10:0] px_, py_, pz_;
+    logic still;
+    logic [9:0] mag;
+    logic [7:0] t_grip, since_peak;
+    logic [3:0] sat_cnt;
+    logic [1:0] fwd_cnt;
+    logic moved, z_prev, first_sample, z_now;
+    logic signed [7:0] roll_fwd, roll_rel, stick_bias;
+    logic signed [7:0] stick;
+    // CORDIC
+    logic signed [17:0] cr_x, cr_y;
+    logic signed [12:0] cr_ang;
+    logic cr_for_release;
+    // shared multiplier (squares)
+    logic signed [10:0] mul_a, mul_b;
+    logic signed [21:0] mul_p;
+    assign mul_p = mul_a * mul_b;
+
+    function automatic logic [10:0] absv(input logic signed [10:0] v);
+        return v < 0 ? 11'(-v) : 11'(v);
     endfunction
 
-    assign ready = gravity_ready && direction_ready && usable;
-    assign shot_ok = ready && held && hold_age < 180 && forward_confirmed && !velocity_overflow &&
-                     release_age < RELEASE_FRAMES && forward_velocity >= 16'sd64;
+    assign stick = $signed({1'b0, joy_x}) - 9'sd128 > 9'sd127 ? 8'sd127 : 8'($signed({1'b0, joy_x}) - 9'sd128);
 
     always_comb begin
-        raw[0]=accel_x; raw[1]=accel_y; raw[2]=accel_z;
-        stable_sample=1;
-        for (int i=0; i<3; i++) begin
-            delta[i]=$signed({1'b0,raw[i]})-$signed({1'b0,baseline[i]});
-            next_filter[i]=11'((12'(filtered[i])+12'(delta[i])) >>> 1);
-            absolute[i]=abs_value(next_filter[i]);
-            if (abs_value($signed({1'b0,raw[i]})-$signed({1'b0,previous[i]})) > 12)
-                stable_sample=0;
-        end
-        dominant_axis=0;
-        if (absolute[1] > absolute[dominant_axis]) dominant_axis=1;
-        if (absolute[2] > absolute[dominant_axis]) dominant_axis=2;
-        forward_accel=forward_negative ? -next_filter[forward_axis] : next_filter[forward_axis];
-        lateral_value=forward_axis==0 ? next_filter[1] : next_filter[0];
-        velocity_sum=17'(forward_velocity)+17'(forward_accel);
-        next_velocity=velocity_sum > 8192 ? 16'sd8192 :
-                      velocity_sum < -8192 ? -16'sd8192 : 16'(velocity_sum);
-        // Four-frame trailing average (about 67 ms); include the newest sample
-        // only while the forward phase is in progress.
-        next_lateral_sum=lateral_sum-lateral_history[3]+14'(lateral_value);
-        lateral_average=11'(lateral_sum >>> 2);
-        lateral_size=abs_value(lateral_average);
-        // Peak + accumulated forward acceleration, both taken after qualification.
-        mapped_power=16'd8+({5'b0,peak_forward} >> 3)+(forward_effort >> 7);
-        power=!shot_ok ? 0 : mapped_power > 60 ? 6'd60 : 6'(mapped_power);
-        spin_mode=0; spin_strength=0;
-        if (shot_ok && lateral_size>=18) begin
-            spin_mode=lateral_average<0 ? 3'd3 : 3'd4;
-            spin_strength=lateral_size>=80 ? 2'd3 : lateral_size>=40 ? 2'd2 : 2'd1;
-        end
-        if (!gravity_ready) phase=0;
-        else if (!direction_ready) phase=learning && learned_candidate ? 3'd7 : 3'd1;
-        else if (!held) phase=2;
-        else if (shot_ok) phase=5;
-        else if (forward_confirmed && release_age>=RELEASE_FRAMES) phase=6;
-        else if (forward_velocity < -16'sd64) phase=3;
-        else phase=4;
+        mul_a = cx; mul_b = cx;
+        case (eng)
+            E_SQ1: begin mul_a = cy; mul_b = cy; end
+            E_SQ2: begin mul_a = cz; mul_b = cz; end
+            E_CH0: begin mul_a = cx - gx0; mul_b = cx - gx0; end
+            E_CH1: begin mul_a = cy - gy0; mul_b = cy - gy0; end
+            E_CH2: begin mul_a = cz - gz0; mul_b = cz - gz0; end
+            default: ;
+        endcase
+    end
+
+    // speed mapping helpers (combinational, used in E_REL_DONE)
+    logic [16:0] spd_base;
+    logic [20:0] spd_calc;
+    logic signed [10:0] spin_ang;
+    logic [10:0] spin_mag;
+    logic [17:0] spin_scaled;
+    logic signed [9:0] spin_sum;
+    logic [7:0] late_n;
+    always_comb begin
+        spd_calc = 21'(SPEED_MIN);
+        if (sq_r > 21'(SPEED_S_LO)) spd_calc = spd_calc + 21'((sq_r - 21'(SPEED_S_LO)) * SPEED_K);
+        spd_calc = spd_calc + 21'((sat_cnt > 10 ? 4'd10 : sat_cnt) * SAT_BONUS);
+        if (spd_calc > 21'(SPEED_MAX)) spd_calc = 21'(SPEED_MAX);
+        spd_base = 17'(spd_calc);
+        late_n = since_peak > 8'(PERFECT_WIN) ? since_peak - 8'(PERFECT_WIN) : 8'd0;
+        if (late_n > 64) late_n = 64;
+        // roll: absolute (relative to a straight release) plus doorknob twist
+        spin_ang = 11'(($signed(8'(roll_rel - 8'(ROLL_CENTER)))) >>> ROLL_ABS_SHIFT) +
+                   11'($signed(8'(roll_rel - roll_fwd)));
+        if (ROLL_SIGN < 0) spin_ang = -spin_ang;
+        spin_mag = absv(spin_ang);
+        spin_scaled = spin_mag <= 11'(ROLL_DEAD) ? 18'd0 : 18'((spin_mag - 11'(ROLL_DEAD)) * 127) >> 5;
+        if (spin_scaled > 127) spin_scaled = 127;
+        spin_sum = (spin_ang < 0 ? -10'(spin_scaled) : 10'(spin_scaled)) + 10'(stick_bias);
     end
 
     always_ff @(posedge clk) begin
-        if (rst || !valid) begin fresh<=0; lost<=1; end
-        else if (sample_tick) begin fresh<=1; lost<=0; end
-        else if (game_ce) fresh<=0;
-    end
-
-    always_ff @(posedge clk) begin
-        if (rst || !usable) begin
-            gravity_ready<=0; direction_ready<=0; calibration<=0;
-            learning<=0; learned_candidate<=0; learning_count<=0;
-            forward_axis<=1; forward_negative<=0;
-            candidate_axis<=1; candidate_negative<=0;
-            held<=0; hold_age<=0; forward_count<=0; forward_confirmed<=0;
-            release_age<=15; forward_velocity<=0; velocity_overflow<=0;
-            peak_forward<=0; forward_effort<=0; lateral_sum<=0;
-            for (int i=0;i<4;i++) lateral_history[i]<=0;
-            for (int i=0;i<3;i++) begin
-                previous[i]<=raw[i]; baseline[i]<=raw[i];
-                filtered[i]<=0; sum[i]<=0;
+        throw_pulse <= 0; drop_pulse <= 0; cancel_pulse <= 0;
+        if (rst) begin
+            eng <= E_IDLE; swing_state <= S_IDLE; g_mag <= 10'(G_NOMINAL);
+            z_prev <= 0; speed <= 17'(SPEED_MIN); spin <= 0; pull <= 0; quality <= 0; power <= 0;
+            power_live <= 0; mag_live <= 0; roll_live <= 0; first_sample <= 1;
+            moved <= 0; t_grip <= 0; since_peak <= 0; sat_cnt <= 0; fwd_cnt <= 0;
+            peak_ex <= 0; ex <= 0; ex_prev <= 0; win_n <= 0; sum_x <= 0; sum_z <= 0;
+            roll_fwd <= 0; roll_rel <= 0; stick_bias <= 0;
+            for (int i = 0; i < 8; i++) begin wx[i] <= 0; wz[i] <= 0; end
+        end else begin
+            if (!valid || !enable) begin
+                swing_state <= S_IDLE;
+                z_prev <= z_down && valid;   // a Z already held when enabled is not a grip
             end
-        end else if (!enable) begin
-            // Learn direction once per connection; recalibrate resting gravity per shot.
-            gravity_ready<=0; calibration<=0; learning<=0;
-            learned_candidate<=0; learning_count<=0;
-            held<=0; hold_age<=0; forward_count<=0; forward_confirmed<=0;
-            release_age<=15; forward_velocity<=0; velocity_overflow<=0;
-            peak_forward<=0; forward_effort<=0; lateral_sum<=0;
-            for (int i=0;i<4;i++) lateral_history[i]<=0;
-            for (int i=0;i<3;i++) begin
-                previous[i]<=raw[i]; baseline[i]<=raw[i];
-                filtered[i]<=0; sum[i]<=0;
+            case (eng)
+            E_IDLE: if (valid && sample_tick) begin
+                cx <= $signed({1'b0, accel_x}) - 11'sd512;
+                cy <= $signed({1'b0, accel_y}) - 11'sd512;
+                cz <= $signed({1'b0, accel_z}) - 11'sd512;
+                z_now <= z_down;
+                eng <= E_SQ0;
             end
-        end else if (game_ce && fresh) begin
-            for (int i=0;i<3;i++) previous[i]<=raw[i];
-            if (!gravity_ready) begin
-                if (z_down || c_down || !stable_sample) begin
-                    calibration<=0;
-                    for (int i=0;i<3;i++) sum[i]<=0;
+            E_SQ0: begin m2 <= 21'(mul_p); eng <= E_SQ1; end
+            E_SQ1: begin m2 <= m2 + 21'(mul_p); eng <= E_SQ2; end
+            E_SQ2: begin
+                sq_v <= m2 + 21'(mul_p); sq_r <= 0; sq_bit <= 21'd1 << 18; eng <= E_SQRT;
+            end
+            E_SQRT: begin                             // bit-serial floor sqrt
+                if (sq_bit == 0) begin
+                    mag <= 10'(sq_r > 1023 ? 1023 : sq_r);
+                    eng <= E_CH0;
                 end else begin
-                    for (int i=0;i<3;i++) begin
-                        sum[i]<=sum[i]+{4'b0,raw[i]};
-                        if (calibration==15)
-                            baseline[i]<=10'((sum[i]+{4'b0,raw[i]}) >> 4);
-                    end
-                    if (calibration==15) gravity_ready<=1;
-                    else calibration<=calibration+1'b1;
+                    if (sq_v >= sq_r + sq_bit) begin
+                        sq_v <= sq_v - (sq_r + sq_bit);
+                        sq_r <= (sq_r >> 1) + sq_bit;
+                    end else sq_r <= sq_r >> 1;
+                    sq_bit <= sq_bit >> 2;
                 end
-            end else if (!direction_ready || (c_down && !z_down)) begin
-                held<=0; forward_confirmed<=0; forward_velocity<=0;
-                if (c_down && !z_down) begin
-                    direction_ready<=0;
-                    if (!learning) begin
-                        learning<=1; learned_candidate<=0; learning_count<=0;
-                        for (int i=0;i<3;i++) filtered[i]<=0;
+            end
+            E_CH0: begin
+                chord2 <= 21'(mul_p); ex <= $signed({1'b0, mag}) - $signed({1'b0, g_mag});
+                still <= !first_sample && absv(cx - px_) <= 6 && absv(cy - py_) <= 6 && absv(cz - pz_) <= 6;
+                eng <= E_CH1;
+            end
+            E_CH1: begin chord2 <= chord2 + 21'(mul_p); eng <= E_CH2; end
+            E_CH2: begin chord2 <= chord2 + 21'(mul_p); cr_for_release <= 0; eng <= E_ROLL_INIT; end
+            E_ROLL_INIT, E_REL_INIT: begin            // CORDIC vectoring: atan2(x=sin, z=cos)
+                logic signed [17:0] vx, vz;
+                // live roll: averaged over the loaded window once it holds 2 samples
+                vx = (eng == E_REL_INIT || (swing_state != S_IDLE && win_n >= 2)) ? 18'(sum_x) : 18'(cx);
+                vz = (eng == E_REL_INIT || (swing_state != S_IDLE && win_n >= 2)) ? 18'(sum_z) : 18'(cz);
+                if (vz < 0) begin cr_x <= -vz; cr_y <= -vx; cr_ang <= vx < 0 ? -13'sd2048 : 13'sd2048; end
+                else begin cr_x <= vz; cr_y <= vx; cr_ang <= 0; end
+                it <= 0;
+                eng <= eng == E_REL_INIT ? E_REL_ROLL : E_ROLL;
+            end
+            E_ROLL, E_REL_ROLL: begin
+                if (it == 10) begin
+                    if (eng == E_ROLL) begin
+                        roll_live <= 8'(cr_ang >>> 4);
+                        eng <= E_UPDATE;
                     end else begin
-                        for (int i=0;i<3;i++) filtered[i]<=next_filter[i];
-                        if (!learned_candidate) begin
-                            if (absolute[dominant_axis]>=FORWARD_THRESHOLD) begin
-                                if (learning_count!=0 && candidate_axis==dominant_axis &&
-                                    candidate_negative==next_filter[dominant_axis][10]) begin
-                                    learned_candidate<=1;
-                                    forward_axis<=dominant_axis;
-                                    forward_negative<=next_filter[dominant_axis][10];
-                                end else begin
-                                    learning_count<=1;
-                                    candidate_axis<=dominant_axis;
-                                    candidate_negative<=next_filter[dominant_axis][10];
-                                end
-                            end else learning_count<=0;
-                        end
-                    end
-                end else if (learning) begin
-                    learning<=0;
-                    if (learned_candidate && !z_down) direction_ready<=1;
-                    for (int i=0;i<3;i++) filtered[i]<=0;
-                end
-            end else if (!z_down) begin
-                held<=0; hold_age<=0; forward_count<=0; forward_confirmed<=0;
-                release_age<=15; forward_velocity<=0; velocity_overflow<=0;
-                peak_forward<=0; forward_effort<=0; lateral_sum<=0;
-                for (int i=0;i<4;i++) lateral_history[i]<=0;
-                if (stable_sample && !held) begin
-                    for (int i=0;i<3;i++)
-                        baseline[i]<=10'($signed({1'b0,baseline[i]})+(delta[i] >>> 3));
-                end
-                for (int i=0;i<3;i++) filtered[i]<=0;
-            end else if (!held) begin
-                held<=1; hold_age<=0; forward_count<=0; forward_confirmed<=0;
-                release_age<=15; forward_velocity<=0; velocity_overflow<=0;
-                peak_forward<=0; forward_effort<=0; lateral_sum<=0;
-                for (int i=0;i<4;i++) lateral_history[i]<=0;
-                for (int i=0;i<3;i++) filtered[i]<=0;
-            end else begin
-                if (hold_age!=255) hold_age<=hold_age+1'b1;
-                for (int i=0;i<3;i++) filtered[i]<=next_filter[i];
-                forward_velocity<=next_velocity;
-                if (velocity_sum>8192 || velocity_sum < -8192) velocity_overflow<=1;
-                if (forward_accel>=FORWARD_THRESHOLD) begin
-                    if (forward_count!=3) forward_count<=forward_count+1'b1;
-                end else forward_count<=0;
-                if (!forward_confirmed) begin
-                    if (forward_count>=2 && forward_accel>=FORWARD_THRESHOLD &&
-                        next_velocity>=VELOCITY_THRESHOLD) begin
-                        forward_confirmed<=1; release_age<=0;
-                        peak_forward<=11'(forward_accel);
-                        forward_effort<={5'b0,forward_accel};
-                        // Seed the history with the qualifying lateral sample.
-                        lateral_sum<=14'(lateral_value) <<< 2;
-                        for (int i=0;i<4;i++) lateral_history[i]<=14'(lateral_value);
+                        roll_rel <= 8'(cr_ang >>> 4);
+                        eng <= E_REL_SPEED_INIT;
                     end
                 end else begin
-                    lateral_sum<=next_lateral_sum;
-                    lateral_history[0]<=14'(lateral_value);
-                    for (int i=1;i<4;i++) lateral_history[i]<=lateral_history[i-1];
-                    if (forward_accel>=FORWARD_THRESHOLD && next_velocity>=64) begin
-                        release_age<=0;
-                        if (11'(forward_accel)>peak_forward) peak_forward<=11'(forward_accel);
-                        if (forward_effort<16'd30000)
-                            forward_effort<=forward_effort+{5'b0,forward_accel};
-                    end else if (release_age!=15) release_age<=release_age+1'b1;
-                    // A reverse stroke must qualify again and starts a new power history.
-                    if (next_velocity < -16'sd64) begin
-                        forward_confirmed<=0; forward_count<=0; release_age<=15;
-                        peak_forward<=0; forward_effort<=0; lateral_sum<=0;
-                        for (int i=0;i<4;i++) lateral_history[i]<=0;
+                    if (cr_y > 0) begin
+                        cr_x <= cr_x + (cr_y >>> it); cr_y <= cr_y - (cr_x >>> it); cr_ang <= cr_ang + CORDIC_ATAN[it];
+                    end else begin
+                        cr_x <= cr_x - (cr_y >>> it); cr_y <= cr_y + (cr_x >>> it); cr_ang <= cr_ang - CORDIC_ATAN[it];
                     end
+                    it <= it + 1'b1;
                 end
             end
+            E_UPDATE: begin
+                mag_live <= mag;
+                ex_last <= ex_prev;
+                ex_prev <= ex;
+                px_ <= cx; py_ <= cy; pz_ <= cz;
+                z_prev <= z_now;
+                eng <= E_PK_INIT;
+                if (!enable) begin
+                    swing_state <= S_IDLE;
+                end else case (swing_state)
+                S_IDLE: begin
+                    // learn the 1 g magnitude while quiet and not gripping
+                    if (!z_now && still && absv(ex) < 20 && first_sample == 0) begin
+                        logic signed [11:0] g_new;
+                        g_new = $signed({2'b0, g_mag}) + 12'(ex >>> 3);
+                        g_mag <= g_new < G_NOMINAL - 30 ? 10'(G_NOMINAL - 30) :
+                                 g_new > G_NOMINAL + 30 ? 10'(G_NOMINAL + 30) : 10'(g_new);
+                    end
+                    first_sample <= 0;
+                    if (z_now && !z_prev) begin
+                        swing_state <= S_GRIP;
+                        gx0 <= cx; gy0 <= cy; gz0 <= cz;
+                        moved <= 0; t_grip <= 0; since_peak <= 0; sat_cnt <= 0; fwd_cnt <= 0;
+                        peak_ex <= 0; win_n <= 0; sum_x <= 0; sum_z <= 0;
+                        for (int i = 0; i < 8; i++) begin wx[i] <= 0; wz[i] <= 0; end
+                        stick_bias <= 0;
+                    end
+                end
+                S_GRIP, S_FWD: begin
+                    if (t_grip != 8'hFF) t_grip <= t_grip + 1'b1;
+                    if (ex > $signed(11'(MOVE_EX)) ||
+                        (chord2 > 21'(MOVE_CHORD2) && absv(ex) < 62)) moved <= 1;
+                    if (swing_state == S_GRIP) begin
+                        // optional accessibility spin bias: stick left/right while gripping
+                        if (stick < -8'sd40) stick_bias <= 8'(STICK_SPIN);
+                        else if (stick > 8'sd40) stick_bias <= -8'(STICK_SPIN);
+                    end
+                    // forward surge (the bottom of the arc)
+                    if (ex >= $signed(11'(FWD_ON))) begin
+                        if (fwd_cnt != 2'd3) fwd_cnt <= fwd_cnt + 1'b1;
+                    end else fwd_cnt <= 0;
+                    if (swing_state == S_GRIP && ex >= $signed(11'(FWD_ON)) && fwd_cnt >= 2'(FWD_SAMPLES - 1)) begin
+                        swing_state <= S_FWD;
+                        roll_fwd <= roll_live_next(cr_ang);
+                        moved <= 1;
+                    end
+                    if (swing_state == S_FWD || (ex >= $signed(11'(FWD_ON)))) begin
+                        if (ex > peak_ex) begin peak_ex <= ex; since_peak <= 0; end
+                        else if (since_peak != 8'hFF) since_peak <= since_peak + 1'b1;
+                        if (absv(cx) >= SAT_LEVEL || absv(cy) >= SAT_LEVEL || absv(cz) >= SAT_LEVEL)
+                            if (sat_cnt != 4'hF) sat_cnt <= sat_cnt + 1'b1;
+                    end
+                    // roll window: last 8 loaded samples
+                    if (ex >= $signed(11'(ROLL_GATE))) begin
+                        sum_x <= sum_x - 15'(wx[7]) + 15'(cx);
+                        sum_z <= sum_z - 15'(wz[7]) + 15'(cz);
+                        wx[0] <= cx; wz[0] <= cz;
+                        for (int i = 1; i < 8; i++) begin wx[i] <= wx[i-1]; wz[i] <= wz[i-1]; end
+                        if (win_n != 8) win_n <= win_n + 1'b1;
+                    end
+                    if (!z_now) begin
+                        if (swing_state == S_FWD) begin
+                            eng <= E_REL_INIT;           // compute the throw
+                        end else begin
+                            if (moved && t_grip >= 8'(DROP_MIN_T)) drop_pulse <= 1;
+                            else cancel_pulse <= 1;
+                        end
+                        swing_state <= S_IDLE;
+                    end else if (swing_state == S_FWD && since_peak >= 8'(LATE_LIMIT)) begin
+                        // swung without letting go: re-arm like holding the ball again
+                        swing_state <= S_GRIP; fwd_cnt <= 0; peak_ex <= 0; since_peak <= 0;
+                        sat_cnt <= 0; win_n <= 0; sum_x <= 0; sum_z <= 0;
+                        for (int i = 0; i < 8; i++) begin wx[i] <= 0; wz[i] <= 0; end
+                    end
+                end
+                default: swing_state <= S_IDLE;
+                endcase
+            end
+            E_PK_INIT: begin   // live power meter from the peak so far (or 0)
+                sq_v <= peak_ex > 0 ? 21'(peak_ex) << 8 : 21'd0;
+                sq_r <= 0; sq_bit <= 21'd1 << 18;
+                eng <= E_PK_SQRT;
+            end
+            E_PK_SQRT: begin
+                if (sq_bit == 0) begin
+                    power_live <= power_of(speed_of(sq_r, sat_cnt));
+                    eng <= E_IDLE;
+                end else begin
+                    if (sq_v >= sq_r + sq_bit) begin sq_v <= sq_v - (sq_r + sq_bit); sq_r <= (sq_r >> 1) + sq_bit; end
+                    else sq_r <= sq_r >> 1;
+                    sq_bit <= sq_bit >> 2;
+                end
+            end
+            E_REL_SPEED_INIT: begin
+                sq_v <= peak_ex > 0 ? 21'(peak_ex) << 8 : 21'd0;
+                sq_r <= 0; sq_bit <= 21'd1 << 18;
+                eng <= E_REL_SPEED;
+            end
+            E_REL_SPEED: begin
+                if (sq_bit == 0) eng <= E_REL_DONE;
+                else begin
+                    if (sq_v >= sq_r + sq_bit) begin sq_v <= sq_v - (sq_r + sq_bit); sq_r <= (sq_r >> 1) + sq_bit; end
+                    else sq_r <= sq_r >> 1;
+                    sq_bit <= sq_bit >> 2;
+                end
+            end
+            E_REL_DONE: begin
+                logic [16:0] s;
+                s = spd_base;
+                quality <= 0; pull <= 0;
+                if (since_peak == 0 && ex > ex_last + 11'sd8) begin
+                    quality <= 1;                              // still accelerating: early, lofted
+                    s = s - (s >> 4);
+                end else if (late_n != 0) begin
+                    quality <= 2;                              // late: weaker and pulled
+                    s = 17'(s - 17'((s >> 8) * late_n));
+                    pull <= -8'((late_n >> 3) > 8 ? 8 : (late_n >> 3));
+                end
+                if (s < 17'(SPEED_MIN)) s = 17'(SPEED_MIN);
+                speed <= s;
+                power <= power_of(s);
+                spin <= win_n == 0 ? stick_bias :
+                        spin_sum > 127 ? 8'sd127 : spin_sum < -127 ? -8'sd127 : 8'(spin_sum);
+                throw_pulse <= 1;
+                eng <= E_IDLE;
+            end
+            default: eng <= E_IDLE;
+            endcase
         end
     end
 
-    always_ff @(posedge clk) begin
-        if (rst || !enable || !valid) stale<=0;
-        else if (game_ce) begin
-            if (fresh) stale<=0;
-            else if (stale!=7) stale<=stale+1'b1;
-        end
-    end
+    // The live roll register updates in the same cycle the forward state is entered.
+    function automatic logic signed [7:0] roll_live_next(input logic signed [12:0] a);
+        return 8'(a >>> 4);
+    endfunction
+    function automatic logic [16:0] speed_of(input logic [20:0] r, input logic [3:0] sat);
+        logic [20:0] v;
+        v = 21'(SPEED_MIN);
+        if (r > 21'(SPEED_S_LO)) v = v + 21'((r - 21'(SPEED_S_LO)) * SPEED_K);
+        v = v + 21'((sat > 10 ? 4'd10 : sat) * SAT_BONUS);
+        if (v > 21'(SPEED_MAX)) v = 21'(SPEED_MAX);
+        return 17'(v);
+    endfunction
+    function automatic logic [5:0] power_of(input logic [16:0] s);
+        logic [21:0] p;
+        p = (22'(s - 17'(SPEED_MIN)) * 21) >> 14;
+        return p > 63 ? 6'd63 : 6'(p);
+    endfunction
 endmodule

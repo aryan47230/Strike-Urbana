@@ -20,3 +20,4 @@ sdk/
 
 /sim/results/
 __pycache__/
+sim/xsim_work/
