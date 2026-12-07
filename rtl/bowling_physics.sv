@@ -23,6 +23,11 @@ module bowling_physics
     input  logic [15:0] seed,
     input  logic [9:0]  standing_in,
     input  logic signed [31:0] oil_end,
+    // rev11 chaos modifiers (all 0 outside Chaos mode: the bit-exact model still applies)
+    input  logic big_ball, heavy, rails, spin_x2,
+    input  logic [2:0] hz_ta, hz_tb,
+    input  logic [5:0] hz_a0, hz_a1, hz_b0, hz_b1,
+    input  logic signed [2:0] wind,
     output logic busy, done,
     output logic signed [31:0] ball_x, ball_y,
     output logic ball_active, gutter,
@@ -109,20 +114,41 @@ module bowling_physics
     assign mp = ma * mb;
 
     // zone parameters of the ball (combinational on the current ball y)
-    logic [7:0] z_hook, z_dec;
-    logic [9:0] z_drag;
+    logic signed [8:0] z_hook;
+    logic [7:0] z_dec;
+    logic signed [14:0] z_drag;
     logic signed [17:0] vfac;
+    logic [2:0] hz;
+    logic [5:0] yu;
     always_comb begin
-        if (y[BALL] < oil_end) begin z_hook = 8'(HOOK_OIL); z_drag = 10'(DRAG_OIL); z_dec = 0; end
-        else if (y[BALL] < oil_end + OIL_RAMP) begin z_hook = 8'(HOOK_MID); z_drag = 10'(DRAG_DRY); z_dec = 8'(SPIN_DECAY_MID); end
-        else begin z_hook = 8'(HOOK_DRY); z_drag = 10'(DRAG_DRY); z_dec = 8'(SPIN_DECAY_DRY); end
+        if (y[BALL] < oil_end) begin z_hook = 9'(HOOK_OIL); z_drag = 15'(DRAG_OIL); z_dec = 0; end
+        else if (y[BALL] < oil_end + OIL_RAMP) begin z_hook = 9'(HOOK_MID); z_drag = 15'(DRAG_DRY); z_dec = 8'(SPIN_DECAY_MID); end
+        else begin z_hook = 9'(HOOK_DRY); z_drag = 15'(DRAG_DRY); z_dec = 8'(SPIN_DECAY_DRY); end
+        // chaos hazard zones (16 in units) override the oil pattern
+        yu = y[BALL][25:20];
+        hz = 3'(HZ_NONE);
+        if (y[BALL][31:26] == 0) begin
+            if (hz_ta != 0 && yu >= hz_a0 && yu < hz_a1) hz = hz_ta;
+            else if (hz_tb != 0 && yu >= hz_b0 && yu < hz_b1) hz = hz_tb;
+        end
+        case (hz)
+            3'(HZ_ICE):   begin z_hook = 0; z_drag = 15'(DRAG_ICE); z_dec = 0; end
+            3'(HZ_SLICK): begin z_hook = 9'(HOOK_SLICK); z_drag = 15'(DRAG_DRY); z_dec = 0; end
+            3'(HZ_SAND):  begin z_drag = 15'(DRAG_SAND); end
+            3'(HZ_BOOST): begin z_hook = 0; z_drag = 15'(DRAG_BOOST); z_dec = 0; end
+            default: ;
+        endcase
         vfac = 18'((32'sd2 * SPEED_REF - 32'(vy[BALL])) >>> 8);
     end
+    wire [13:0] ball_r = big_ball ? 14'(BALL_R_BIG) : 14'(BALL_R);
+    wire signed [31:0] rail_x = big_ball ? 32'(RAIL_X_BIG) : 32'(RAIL_X);
 
     logic signed [15:0] f_p, f_s;
     always_comb begin
-        f_p = s_ball ? 16'(K_FROM_BALL) : p_ball ? 16'(K_FROM_PIN_TO_BALL) : 16'(K_PIN_PIN);
-        f_s = p_ball ? 16'(K_FROM_BALL) : s_ball ? 16'(K_FROM_PIN_TO_BALL) : 16'(K_PIN_PIN);
+        f_p = s_ball ? (heavy ? 16'(K_HEAVY_BALL) : 16'(K_FROM_BALL)) :
+              p_ball ? (heavy ? 16'(K_HEAVY_BACK) : 16'(K_FROM_PIN_TO_BALL)) : 16'(K_PIN_PIN);
+        f_s = p_ball ? (heavy ? 16'(K_HEAVY_BALL) : 16'(K_FROM_BALL)) :
+              s_ball ? (heavy ? 16'(K_HEAVY_BACK) : 16'(K_FROM_PIN_TO_BALL)) : 16'(K_PIN_PIN);
     end
 
     always_comb begin
@@ -130,7 +156,7 @@ module bowling_physics
         case (st)
             ST_L0: begin ma = 25'(speed); mb = 18'(angle); end
             ST_L1: begin ma = 25'(tmp); mb = 18'(TAN_STEP); end
-            ST_B0: begin ma = 25'(spin_q); mb = 18'(z_hook); end
+            ST_B0: begin ma = spin_x2 ? 25'(spin_q) <<< 1 : 25'(spin_q); mb = 18'(z_hook); end
             ST_B1: begin ma = 25'(tmp); mb = vfac; end
             ST_B2: begin ma = 25'(spin_q); mb = 18'(z_dec); end
             ST_B3: begin ma = 25'(vy[BALL]); mb = 18'(z_drag); end
@@ -221,16 +247,23 @@ module bowling_physics
                 else if (gutter) st <= ST_B3;
                 else begin tmp <= mp; st <= ST_B1; end
             end
-            ST_B1: begin vx[BALL] <= vx[BALL] - 24'(mp >>> HOOK_SHIFT); st <= ST_B2; end
+            ST_B1: begin vx[BALL] <= vx[BALL] - 24'(mp >>> HOOK_SHIFT) + 24'(wind); st <= ST_B2; end
             ST_B2: begin spin_q <= spin_q - 16'(mp >>> 12); st <= ST_B3; end
             ST_B3: begin
                 logic signed [23:0] nvy;
                 logic signed [31:0] nbx, nby;
                 nvy = vy[BALL] - 24'(mp >>> 20);
+                if (nvy > 24'(VY_CAP)) nvy = 24'(VY_CAP);
                 nbx = x[BALL] + 32'(vx[BALL]);
                 nby = y[BALL] + 32'(nvy);
                 vy[BALL] <= nvy;
-                if (!gutter && absl(nbx) > LANE_HALF) begin
+                if (rails && !gutter && absl(nbx) > rail_x) begin
+                    // guardrail: reflect off the rail, keep 3/4 of the sideways speed, halve the spin
+                    nbx = nbx < 0 ? -(rail_x <<< 1) - nbx : (rail_x <<< 1) - nbx;
+                    vx[BALL] <= (vx[BALL] >>> 2) - vx[BALL];
+                    spin_q <= spin_q >>> 1;
+                    ev_wall <= 1;
+                end else if (!gutter && absl(nbx) > LANE_HALF) begin
                     gutter <= 1; vx[BALL] <= 0; spin_q <= 0;
                     nbx = nbx < 0 ? -32'(GUTTER_X) : 32'(GUTTER_X);
                 end
@@ -349,8 +382,8 @@ module bowling_physics
                 sx <= 26'(x[si] >>> 6); sy <= 26'(y[si] >>> 6);
                 px <= 26'(x[pix] >>> 6); py <= 26'(y[pix] >>> 6);
                 qx <= 26'(x[si] >>> 6); qy <= 26'(y[si] >>> 6);
-                rS <= sb ? 14'(BALL_R) : (caps(pst[si]) && tilt[si] >= 512) ? 14'(CAPS_R) : 14'(PIN_R);
-                rP <= pb ? 14'(BALL_R) : (caps(pst[pix]) && tilt[pix] >= 512) ? 14'(CAPS_R) : 14'(PIN_R);
+                rS <= sb ? ball_r : (caps(pst[si]) && tilt[si] >= 512) ? 14'(CAPS_R) : 14'(PIN_R);
+                rP <= pb ? ball_r : (caps(pst[pix]) && tilt[pix] >= 512) ? 14'(CAPS_R) : 14'(PIN_R);
                 if (!pb && caps(pst[pix])) st <= Q1;
                 else if (!sb && caps(pst[si])) st <= Q4;
                 else st <= Q7;

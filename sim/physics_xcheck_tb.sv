@@ -17,7 +17,8 @@ module physics_xcheck_tb;
     always #5 clk = ~clk;
 
     bowling_physics dut (.clk, .rst, .start, .step, .x0, .angle, .speed, .spin_in(spin), .seed,
-        .standing_in, .oil_end, .busy, .done, .ball_x, .ball_y, .ball_active, .gutter, .spin_q,
+        .standing_in, .oil_end, .big_ball(1'b0), .heavy(1'b0), .rails(1'b0), .spin_x2(1'b0),
+        .hz_ta(3'd0), .hz_tb(3'd0), .hz_a0(6'd0), .hz_a1(6'd0), .hz_b0(6'd0), .hz_b1(6'd0), .wind(3'sd0), .busy, .done, .ball_x, .ball_y, .ball_active, .gutter, .spin_q,
         .pin_x, .pin_y, .pin_state, .pin_tilt, .pin_ux, .pin_uy, .standing_mask, .entry_x,
         .entry_valid, .ev_ball_hit, .ev_pin_fall, .ev_wall);
 

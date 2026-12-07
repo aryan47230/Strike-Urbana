@@ -114,7 +114,7 @@ module nunchuk_swing
                    11'($signed(8'(roll_rel - roll_fwd)));
         if (ROLL_SIGN < 0) spin_ang = -spin_ang;
         spin_mag = absv(spin_ang);
-        spin_scaled = spin_mag <= 11'(ROLL_DEAD) ? 18'd0 : 18'((spin_mag - 11'(ROLL_DEAD)) * 127) >> 5;
+        spin_scaled = spin_mag <= 11'(ROLL_DEAD) ? 18'd0 : 18'((spin_mag - 11'(ROLL_DEAD)) * 169) >> 5;   // 127/ROLL_FULL(24)
         if (spin_scaled > 127) spin_scaled = 127;
         spin_sum = (spin_ang < 0 ? -10'(spin_scaled) : 10'(spin_scaled)) + 10'(stick_bias);
     end

@@ -182,10 +182,18 @@ module bowling_top(
     logic [2:0] pin_state [0:9];
     logic [11:0] pin_tilt [0:9];
     logic signed [15:0] pin_ux [0:9], pin_uy [0:9];
+    // chaos modifiers (rev11)
+    logic ph_big, ph_heavy, ph_rails, ph_spin2;
+    logic [2:0] hz_ta, hz_tb;
+    logic [5:0] hz_a0, hz_a1, hz_b0, hz_b1;
+    logic signed [2:0] ph_wind;
     bowling_physics physics (
         .clk(pix_clk), .rst(game_reset_pipe[1]), .start(ph_start), .step(ph_step),
         .x0(ph_x0), .angle(ph_angle), .speed(ph_speed), .spin_in(ph_spin), .seed(ph_seed),
-        .standing_in(ph_standing), .oil_end(ph_oil), .busy(ph_busy), .done(ph_done),
+        .standing_in(ph_standing), .oil_end(ph_oil),
+        .big_ball(ph_big), .heavy(ph_heavy), .rails(ph_rails), .spin_x2(ph_spin2),
+        .hz_ta(hz_ta), .hz_tb(hz_tb), .hz_a0(hz_a0), .hz_a1(hz_a1), .hz_b0(hz_b0), .hz_b1(hz_b1), .wind(ph_wind),
+        .busy(ph_busy), .done(ph_done),
         .ball_x(ph_ball_x), .ball_y(ph_ball_y), .ball_active(ph_ball_active), .gutter(ph_gutter),
         .spin_q(ph_spin_q), .pin_x(pin_x), .pin_y(pin_y), .pin_state(pin_state), .pin_tilt(pin_tilt),
         .pin_ux(pin_ux), .pin_uy(pin_uy), .standing_mask(ph_mask), .entry_x(ph_entry_x),
@@ -198,7 +206,12 @@ module bowling_top(
     logic signed [31:0] cam_y, bowler_x;
     logic [15:0] cam_h;
     logic signed [6:0] aim;
-    logic [1:0] mode, cpu_level, oil_sel, menu_row, ball_no, last_quality, result_cue;
+    logic [1:0] mode, cpu_level, menu_row, ball_no, last_quality, result_cue;
+    logic card_dir, chaos, lend_ok, chaos_win;
+    logic [2:0] clevel, chaos_start, pu;
+    logic [1:0] lives, stars, goal_kind;
+    logic [3:0] cshot, target_pin, shots;
+    logic [6:0] cprog, last_pts, spin_t, goal;
     logic [7:0] last_mph10, anim;
     logic signed [7:0] last_spin;
     logic [9:0] rack;
@@ -214,11 +227,16 @@ module bowling_top(
         .sw_quality(sw_quality), .sw_state(sw_state),
         .ph_start(ph_start), .ph_step(ph_step), .ph_x0(ph_x0), .ph_angle(ph_angle), .ph_speed(ph_speed),
         .ph_spin(ph_spin), .ph_seed(ph_seed), .ph_standing(ph_standing), .ph_oil(ph_oil),
+        .ph_big(ph_big), .ph_heavy(ph_heavy), .ph_rails(ph_rails), .ph_spin2(ph_spin2),
+        .hz_ta(hz_ta), .hz_tb(hz_tb), .hz_a0(hz_a0), .hz_a1(hz_a1), .hz_b0(hz_b0), .hz_b1(hz_b1), .ph_wind(ph_wind),
         .ph_busy(ph_busy), .ph_done(ph_done), .ph_mask(ph_mask), .ph_ball_active(ph_ball_active),
         .ph_gutter(ph_gutter), .ph_ball_y(ph_ball_y), .ph_entry_x(ph_entry_x),
         .ph_entry_valid(ph_entry_valid), .ev_ball_hit(ev_ball_hit),
         .stage(stage), .display_hold(display_hold), .cam_y(cam_y), .cam_h(cam_h), .bowler_x(bowler_x),
-        .aim(aim), .mode(mode), .cpu_level(cpu_level), .oil_sel(oil_sel), .menu_row(menu_row),
+        .aim(aim), .mode(mode), .cpu_level(cpu_level), .menu_row(menu_row), .card_dir(card_dir),
+        .chaos(chaos), .clevel(clevel), .chaos_start(chaos_start), .lives(lives), .cshot(cshot),
+        .target_pin(target_pin), .cprog(cprog), .last_pts(last_pts), .pu(pu), .spin_t(spin_t),
+        .lend_ok(lend_ok), .chaos_win(chaos_win), .stars(stars), .goal_kind(goal_kind), .goal(goal), .shots(shots),
         .player(player), .cpu_turn(cpu_turn), .frame(frame), .ball_no(ball_no), .banner(banner),
         .last_mph10(last_mph10), .last_spin(last_spin), .last_quality(last_quality),
         .pins_this_ball(pins_this_ball), .rack(rack), .anim(anim), .marks(marks), .tot_bcd(tot_bcd),
@@ -244,7 +262,7 @@ module bowling_top(
     assign spkr = audio_pwm;
     bowling_audio audio (
         .clk(pix_clk), .rst(game_reset_pipe[1]), .rolling(rolling_audio),
-        .music_enable(stage != 4'd7 && stage != 4'd2 && stage != 4'd4), .result_cue(result_cue), .pwm(audio_pwm)
+        .music_enable(stage != 4'd7 && stage != 4'd2 && stage != 4'd4 && stage != 4'd10), .result_cue(result_cue), .pwm(audio_pwm)
     );
 
     // ------------------------------------------------------------ video
@@ -259,14 +277,17 @@ module bowling_top(
     logic [9:0] standing_view;
     logic [1:0] hud_mode;
     logic [11:0] hud_rgb;
-    wire [1:0] ball_color = mode == 3 ? (player ? 2'd3 : 2'd2) : (mode == 2 && player) ? 2'd2 : {1'b0, player};
+    wire [1:0] ball_color = chaos ? 2'd3 : (mode == 2 && player) ? 2'd2 : {1'b0, player};
     bowling_hud hud (
         .clk(pix_clk), .draw_x(drawX), .draw_y(drawY), .stage(stage), .mode(mode), .cpu_level(cpu_level),
-        .oil_sel(oil_sel), .menu_row(menu_row), .player(player), .cpu_turn(cpu_turn), .frame(frame),
+        .menu_row(menu_row), .card_dir(card_dir), .player(player), .cpu_turn(cpu_turn), .frame(frame),
         .ball_no(ball_no), .banner(banner), .last_mph10(last_mph10), .last_spin(last_spin),
         .last_quality(last_quality), .pins_this_ball(pins_this_ball), .anim(anim), .marks(marks),
         .tot_bcd(tot_bcd), .tot_ok(tot_ok), .sw_state(sw_state), .power_live(power_live),
         .roll_live(roll_live), .nunchuk_valid(nunchuk_valid), .standing(standing_view),
+        .chaos(chaos), .clevel(clevel), .chaos_start(chaos_start), .lives(lives), .cshot(cshot),
+        .cprog(cprog), .last_pts(last_pts), .pu(pu), .spin_t(spin_t), .lend_ok(lend_ok), .chaos_win(chaos_win),
+        .stars(stars), .goal_kind(goal_kind), .goal(goal), .shots(shots), .wind(ph_wind),
         .hud_mode(hud_mode), .hud_rgb(hud_rgb)
     );
     bowling_renderer renderer (
@@ -275,7 +296,10 @@ module bowling_top(
         .gutter(ph_gutter), .spin_q(ph_spin_q), .pin_x(pin_x), .pin_y(pin_y), .pin_state(pin_state),
         .pin_tilt(pin_tilt), .pin_ux(pin_ux), .pin_uy(pin_uy), .stage(stage), .cam_y(cam_y), .cam_h(cam_h),
         .bowler_x(bowler_x), .aim(aim), .oil_end(ph_oil), .aim_show(stage == 4'd1 && !cpu_turn),
-        .ball_color(ball_color), .sw_state(sw_state), .anim(anim), .standing_view(standing_view),
+        .ball_color(ball_color), .sw_state(sw_state), .anim(anim),
+        .chaos(chaos), .big(ph_big), .rails(ph_rails), .pu(pu), .target_pin(target_pin),
+        .hz_ta(hz_ta), .hz_tb(hz_tb), .hz_a0(hz_a0), .hz_a1(hz_a1), .hz_b0(hz_b0), .hz_b1(hz_b1),
+        .standing_view(standing_view),
         .hud_mode(hud_mode), .hud_rgb(hud_rgb), .red(red), .green(green), .blue(blue)
     );
 endmodule

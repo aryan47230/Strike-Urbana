@@ -37,7 +37,7 @@ Requires Vivado 2022.2 (part `xc7s50csga324-1`) and, for the regressions, Icarus
 
 ```powershell
 # Bitstream for the final revision
-vivado -mode batch -source build_rev8.tcl
+vivado -mode batch -source build_rev10.tcl
 
 # RTL regressions with Icarus Verilog
 .\sim\run_regressions.ps1 -SimulatorBin C:\path\to\iverilog\bin
@@ -46,7 +46,7 @@ vivado -mode batch -source build_rev8.tcl
 python models\physics_stats.py
 ```
 
-Controls and the board test checklist are in `rev8_controls.md`.
+Controls and the board test checklist are in `rev8_controls.md`. Rev10 changes and the before/after resource table are in `rev10_notes.md`.
 
 ## Provenance
 

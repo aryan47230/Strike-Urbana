@@ -8,7 +8,11 @@
 //   REPLAY strikes replay in slow motion from a low camera near the pins (deterministic
 //          physics: the same throw parameters and seed reproduce the same pin action)
 //   SWEEP  fallen pins are cleared, the camera dollies back to the foul line
-// Modes: 1P practice, 2P alternating, 1P vs CPU, CPU vs CPU demo (also the attract mode).
+// Modes: 1P practice, 2P alternating, 1P vs CPU, Chaos (rev11). (rev9: CPU demo removed;
+// rev11: the oil-pattern menu option is removed, every mode bowls on the house pattern.)
+// Chaos: 8 levels, each with a goal (score / clear splits / gold pin / strike streak), a shot
+// limit, lane hazards (ice, reverse-oil slick, sand, boost arrows), crosswind and a power-up
+// spinner before every shot; 3 lives for the whole run.
 // CPU: Easy aims straight at the head pin with large error; Medium plays the pocket
 // with a hook and a spare plan; Hard also searches candidate throws with headless
 // physics dry runs and adapts its line from the measured entry point.
@@ -34,6 +38,10 @@ module bowling_game
     output logic [15:0] ph_seed,
     output logic [9:0]  ph_standing,
     output logic signed [31:0] ph_oil,
+    output logic ph_big, ph_heavy, ph_rails, ph_spin2,
+    output logic [2:0] hz_ta, hz_tb,
+    output logic [5:0] hz_a0, hz_a1, hz_b0, hz_b1,
+    output logic signed [2:0] ph_wind,
     input  logic ph_busy, ph_done,
     input  logic [9:0] ph_mask,
     input  logic ph_ball_active, ph_gutter,
@@ -46,7 +54,21 @@ module bowling_game
     output logic [15:0] cam_h,                  // Q8 inches
     output logic signed [31:0] bowler_x,        // Q16 inches
     output logic signed [6:0]  aim,
-    output logic [1:0] mode, cpu_level, oil_sel, menu_row,
+    output logic [1:0] mode, cpu_level, menu_row,
+    output logic card_dir,                      // last menu card move: 1 = to the right
+    // chaos
+    output logic chaos,
+    output logic [2:0] clevel, chaos_start,
+    output logic [1:0] lives,
+    output logic [3:0] cshot, target_pin,
+    output logic [6:0] cprog, last_pts,
+    output logic [2:0] pu,
+    output logic [6:0] spin_t,                  // power-up spinner clock (frames since the shot began)
+    output logic lend_ok, chaos_win,
+    output logic [1:0] stars,
+    output logic [1:0] goal_kind,
+    output logic [6:0] goal,
+    output logic [3:0] shots,
     output logic player, cpu_turn,
     output logic [3:0] frame,                   // 1..10
     output logic [1:0] ball_no,                 // 1..3
@@ -67,10 +89,11 @@ module bowling_game
     output logic [1:0] result_cue
 );
     localparam logic [3:0] MENU = 0, SETUP = 1, ROLL = 2, RESULT = 3, REPLAY = 4, DROP = 5,
-                           SWEEP = 6, OVER = 7, THINK = 8;
+                           SWEEP = 6, OVER = 7, THINK = 8, LINTRO = 9, LEND = 10;
     localparam logic [3:0] B_NONE = 0, B_STRIKE = 1, B_SPARE = 2, B_GUTTER = 3, B_COUNT = 4,
-                           B_DROP = 5, B_TURKEY = 6, B_SPLIT = 7, B_DOUBLE = 8, B_MISS = 9;
-    localparam logic signed [31:0] CAM_SETUP_Y = -32'sd9437184;   // 144 in behind the foul line
+                           B_DROP = 5, B_TURKEY = 6, B_SPLIT = 7, B_DOUBLE = 8, B_MISS = 9,
+                           B_CLEARED = 10, B_TARGET = 11;
+    localparam logic signed [31:0] CAM_SETUP_Y = -32'sd12582912;  // 192 in behind the foul line (whole bowler in view)
     localparam logic signed [31:0] CAM_STOP_Y  = PIN_Y0 - 32'sd14155776;  // 216 in before the head pin
     localparam logic signed [31:0] CAM_PINVIEW = PIN_Y0 - 32'sd13107200;  // 200 in
     localparam logic signed [31:0] BOWLER_MAX  = 32'sd1048576;    // 16 in
@@ -99,11 +122,13 @@ module bowling_game
     logic [9:0]  t_rack;
     logic replayed, replay_end, hit_seen, last_was_strike;
     logic [9:0] rack_next;
+    logic [15:0] cam_hr;                        // dolly height; cam_h adds the impact shake
+    logic [4:0] shake;
+    chaos_lvl_t lv;
     logic [1:0] ball_next;
     logic frame_done;
     logic [2:0]  steps_left;
     logic [1:0]  step_cool;
-    logic [11:0] idle_frames;
     logic [7:0]  timer;
     logic signed [31:0] cam_target;
     logic [15:0] cam_h_target;
@@ -112,8 +137,24 @@ module bowling_game
     logic signed [31:0] adapt_x;                // Hard: learned line correction (Q16 in)
 
     assign cpu_turn = player_cpu[player];
-    assign ph_oil = oil_sel == 0 ? 32'(OIL_END_HOUSE) : oil_sel == 1 ? 32'(OIL_END_MEDIUM) : 32'(OIL_END_SPORT);
-    assign swing_enable = stage == SETUP && !cpu_turn && nunchuk_valid && !pin_view;
+    assign ph_oil = 32'(OIL_END_HOUSE);
+    assign chaos = mode == 2'd3;
+    // the spinner has to land before a swing is armed
+    assign swing_enable = stage == SETUP && !cpu_turn && nunchuk_valid && !pin_view && !(chaos && spin_t < 7'd48);
+    // level parameters and chaos modifiers (inactive outside Chaos, and during CPU dry runs)
+    always_comb begin
+        lv = chaos_level(clevel);
+        goal_kind = lv.kind; goal = lv.goal; shots = lv.shots;
+        hz_ta = chaos ? lv.ta : 3'd0; hz_tb = chaos ? lv.tb : 3'd0;
+        hz_a0 = lv.a0; hz_a1 = lv.a1; hz_b0 = lv.b0; hz_b1 = lv.b1;
+        ph_wind = chaos ? lv.wind : 3'sd0;
+        ph_big = chaos && pu == 3'(PU_BIG);
+        ph_heavy = chaos && pu == 3'(PU_HEAVY);
+        ph_rails = chaos && pu == 3'(PU_RAILS);
+        ph_spin2 = chaos && pu == 3'(PU_SPIN);
+        // vertical camera jolt on impact (chaos): +-shake/4 * 1/8 in, alternating every 2 frames
+        cam_h = shake == 0 ? cam_hr : shake[1] ? cam_hr + {8'd0, shake[4:2], 5'd0} : cam_hr - {8'd0, shake[4:2], 5'd0};
+    end
 
     function automatic logic [3:0] popc(input logic [9:0] m);
         logic [3:0] c; c = 0;
@@ -151,7 +192,7 @@ module bowling_game
     wire signed [9:0] n_a = $signed({2'b0, rng[15:8]})  + $signed({2'b0, rng[23:16]}) - 10'sd255;
     wire signed [9:0] n_v = $signed({2'b0, rng[23:16]}) + $signed({2'b0, rng[31:24]}) - 10'sd255;
     wire signed [9:0] n_s = $signed({2'b0, rng[31:24]}) + $signed({2'b0, rng[7:0]})   - 10'sd255;
-    wire two_players = mode != 0;
+    wire two_players = mode == 2'd1 || mode == 2'd2;
 
     logic [3:0] cand;                // Hard dry-run search index (0..8)
     logic [3:0] best_pins, best_cand;
@@ -257,11 +298,13 @@ module bowling_game
         ph_start <= 0; ph_step <= 0; result_cue <= 0; sc_go <= 0;
         rng <= {rng[30:0], rng[31] ^ rng[21] ^ rng[1] ^ rng[0]};
         if (rst) begin
-            stage <= MENU; mode <= 2; cpu_level <= 1; oil_sel <= 0; menu_row <= 0;
+            stage <= MENU; mode <= 2; cpu_level <= 1; menu_row <= 0; card_dir <= 1;
+            clevel <= 0; chaos_start <= 0; lives <= 3; cshot <= 0; cprog <= 0; last_pts <= 0; pu <= 0;
+            spin_t <= 0; lend_ok <= 0; chaos_win <= 0; stars <= 0; target_pin <= 4'd15; shake <= 0;
             player <= 0; player_cpu <= 0; frame <= 1; ball_no <= 1; banner <= B_NONE;
-            rack <= 10'h3FF; bowler_x <= 0; aim <= 0; cam_y <= CAM_SETUP_Y; cam_h <= 16'd15360;
+            rack <= 10'h3FF; bowler_x <= 0; aim <= 0; cam_y <= CAM_SETUP_Y; cam_hr <= 16'd15360;
             cam_target <= CAM_SETUP_Y; cam_h_target <= 16'd15360; pin_view <= 0;
-            display_hold <= 0; rng <= 32'h1D2B_7A41; idle_frames <= 0; timer <= 0; anim <= 0;
+            display_hold <= 0; rng <= 32'h1D2B_7A41; timer <= 0; anim <= 0;
             last_quality <= 0; pins_this_ball <= 0;
             step_cool <= 0; steps_left <= 0; dry <= 0; plan_done <= 0; adapt_x <= 0;
             c_prev <= 0; z_prev <= 0; b_prev <= 0; sx_prev_r <= 0; sx_prev_l <= 0; sy_prev_u <= 0; sy_prev_d <= 0;
@@ -275,6 +318,7 @@ module bowling_game
             end
             if (ev_ball_hit && !hit_seen && !dry && (stage == ROLL || stage == REPLAY)) begin
                 hit_seen <= 1; result_cue <= 2'd2;          // pin crash at the actual impact
+                if (chaos && stage == ROLL) shake <= ph_heavy || ph_big ? 5'd31 : 5'd19;
             end
             rolling_audio <= (stage == ROLL || stage == REPLAY) && ph_ball_active && !ph_gutter && !hit_seen && !dry;
 
@@ -283,9 +327,11 @@ module bowling_game
                 sx_prev_r <= stick_r; sx_prev_l <= stick_l; sy_prev_u <= stick_u; sy_prev_d <= stick_d;
                 if (anim != 8'hFF) anim <= anim + 1'b1;
                 if (timer != 0) timer <= timer - 1'b1;
+                if (shake != 0) shake <= shake - 1'b1;
+                if (spin_t != 7'h7F) spin_t <= spin_t + 1'b1;
                 // smooth camera dolly (the "moving background" between and during throws)
                 cam_y <= cam_y + ((cam_target - cam_y) >>> 3);
-                cam_h <= 16'($signed({1'b0, cam_h}) + (($signed({1'b0, cam_h_target}) - $signed({1'b0, cam_h})) >>> 3));
+                cam_hr <= 16'($signed({1'b0, cam_hr}) + (($signed({1'b0, cam_h_target}) - $signed({1'b0, cam_hr})) >>> 3));
             end
 
             case (stage)
@@ -293,32 +339,31 @@ module bowling_game
             MENU: if (game_ce) begin
                 display_hold <= 0;
                 cam_target <= CAM_SETUP_Y; cam_h_target <= 16'd15360;
-                if (stick_u && !sy_prev_u && menu_row != 0) menu_row <= menu_row - 1'b1;
-                if (stick_d && !sy_prev_d && menu_row != 2) menu_row <= menu_row + 1'b1;
+                // row 0: mode card (left/right slides the cards); row 1: CPU level or chaos start level
+                if (stick_u && !sy_prev_u) menu_row <= 0;
+                if (stick_d && !sy_prev_d && mode[1]) menu_row <= 1;
+                if (!mode[1]) menu_row <= 0;
                 if ((stick_r && !sx_prev_r) || (b_sync[0] && !b_prev[0])) begin
-                    case (menu_row)
-                        0: mode <= mode + 1'b1;
-                        1: cpu_level <= cpu_level == 2 ? 2'd0 : cpu_level + 1'b1;
-                        default: oil_sel <= oil_sel == 2 ? 2'd0 : oil_sel + 1'b1;
-                    endcase
-                    idle_frames <= 0;
+                    if (menu_row == 0) begin mode <= mode + 1'b1; card_dir <= 1; anim <= 0; end
+                    else if (mode == 2) cpu_level <= cpu_level == 2 ? 2'd0 : cpu_level + 1'b1;
+                    else chaos_start <= chaos_start + 1'b1;
                 end else if (stick_l && !sx_prev_l) begin
-                    case (menu_row)
-                        0: mode <= mode - 1'b1;
-                        1: cpu_level <= cpu_level == 0 ? 2'd2 : cpu_level - 1'b1;
-                        default: oil_sel <= oil_sel == 0 ? 2'd2 : oil_sel - 1'b1;
-                    endcase
-                    idle_frames <= 0;
-                end else if (idle_frames != 12'hFFF) idle_frames <= idle_frames + 1'b1;
-                if ((c_down && !c_prev) || (z_down && !z_prev) || (b_sync[1] && !b_prev[1]) || idle_frames == 12'd3600) begin
-                    if (idle_frames == 12'd3600) mode <= 3;           // 60 s idle: attract demo
-                    player_cpu <= idle_frames == 12'd3600 ? 2'b11 :
-                                  mode == 2 ? 2'b10 : mode == 3 ? 2'b11 : 2'b00;
+                    if (menu_row == 0) begin mode <= mode - 1'b1; card_dir <= 0; anim <= 0; end
+                    else if (mode == 2) cpu_level <= cpu_level == 0 ? 2'd2 : cpu_level - 1'b1;
+                    else chaos_start <= chaos_start - 1'b1;
+                end
+                if ((c_down && !c_prev) || (z_down && !z_prev) || (b_sync[1] && !b_prev[1])) begin
+                    player_cpu <= mode == 2 ? 2'b10 : 2'b00;
                     player <= 0; frame <= 1; ball_no <= 1; rack <= 10'h3FF; adapt_x <= 0;
                     rack_next <= 10'h3FF; ball_next <= 1; frame_done <= 0; t_rack <= 10'h3FF;
                     for (int p = 0; p < 2; p++) begin nrolls[p] <= 0; streak[p] <= 0; end
-                    sc_p <= 0; sc_go <= 1;
-                    stage <= SWEEP; timer <= 8'd20; anim <= 0; idle_frames <= 0;
+                    sc_p <= 0; sc_go <= 1; pu <= 0; chaos_win <= 0;
+                    if (mode == 3) begin
+                        clevel <= chaos_start; lives <= 3; cshot <= 0; cprog <= 0;
+                        stage <= LINTRO; anim <= 0;
+                    end else begin
+                        stage <= SWEEP; timer <= 8'd20; anim <= 0;
+                    end
                 end
             end
             // ======================================================== aim and throw
@@ -352,10 +397,10 @@ module bowling_game
                         stage <= ROLL; anim <= 0; hit_seen <= 0; ph_start <= 1;
                     end else if (drop_pulse) begin
                         stage <= DROP; banner <= B_DROP; timer <= 8'd100; anim <= 0;
-                    end else if (game_ce && !nunchuk_valid && b_sync != 0 && b_prev == 0) begin
+                    end else if (game_ce && !nunchuk_valid && b_sync != 0 && b_prev == 0 && !(chaos && spin_t < 7'd48)) begin
                         // button-only fallback: BTN1 straight, BTN2 hook (17 mph)
                         t_x0 <= bowler_x; t_angle <= aim; t_speed <= 17'(17 * MPH_Q16);
-                        t_spin <= b_sync[1] ? 8'sd90 : 8'sd0; t_seed <= rng[15:0]; t_rack <= rack;
+                        t_spin <= b_sync[1] ? 8'sd45 : 8'sd0; t_seed <= rng[15:0]; t_rack <= rack;
                         last_quality <= 0; replayed <= 0;
                         stage <= ROLL; anim <= 0; hit_seen <= 0; ph_start <= 1;
                     end
@@ -371,10 +416,10 @@ module bowling_game
                             plan_x0 <= 0; plan_angle <= 0; plan_spin <= 0; plan_speed <= 17'(15 * MPH_Q16);
                         end else begin
                             plan_x0 <= 32'(CPU_X0) + (cpu_level == 2 ? adapt_x : 32'sd0);
-                            plan_angle <= oil_sel == 0 ? 7'(CPU_AIM_HOUSE) : oil_sel == 1 ? 7'(CPU_AIM_MEDIUM) : 7'(CPU_AIM_SPORT);
-                            plan_spin <= cpu_level == 1 ? 8'sd70 : 8'(CPU_SPIN);
+                            plan_angle <= 7'(CPU_AIM_HOUSE);
+                            plan_spin <= cpu_level == 1 ? 8'sd35 : 8'(CPU_SPIN);
                             plan_speed <= 17'(CPU_SPEED);
-                            if (cpu_level == 1) plan_angle <= (oil_sel == 2 ? -7'sd3 : -7'sd2);   // milder hook needs a tighter line
+                            if (cpu_level == 1) plan_angle <= -7'sd2;   // milder hook needs a tighter line
                         end
                     end else begin
                         tx = spare_x;
@@ -392,7 +437,10 @@ module bowling_game
                 end else if (dry) begin
                     // Hard: evaluate 9 candidates (x0 +-1 in, angle +-1) with headless physics
                     display_hold <= 1;
-                    if (!ph_busy && ph_done && step_cool == 0 && steps_left == 0) begin
+                    // a run can finish with substeps still queued: drop them (the issuer
+                    // above only counts down while !ph_done, so waiting for 0 deadlocked)
+                    if (!ph_busy && ph_done && step_cool == 0) begin
+                        steps_left <= 0;
                         if (cand != 0) begin
                             logic [3:0] pins;
                             pins = popc(rack & ~ph_mask);
@@ -409,7 +457,7 @@ module bowling_game
                         end
                     end else if (!ph_busy && !ph_done && step_cool == 0 && steps_left == 0)
                         steps_left <= 3'd7;                          // run headless at full speed
-                end else if (game_ce && anim >= 8'd75) begin
+                end else if (game_ce && anim >= 8'd40) begin              // ~0.7 s "thinking" pause
                     // execute with human-like error (difficulty mostly sets the noise)
                     logic signed [31:0] x;
                     logic signed [15:0] a, s;
@@ -439,7 +487,9 @@ module bowling_game
             // ======================================================== roll / replay
             ROLL, REPLAY: begin
                 if (game_ce) begin
-                    steps_left <= stage == REPLAY ? 3'd2 : 3'd4;
+                    // slow-mo power-up: quarter speed from 5 ft before the head pin
+                    steps_left <= stage == REPLAY ? 3'd2 :
+                                  (chaos && pu == 3'(PU_SLOW) && ph_ball_y > PIN_Y0 - 32'sd3932160) ? 3'd1 : 3'd4;
                     if (stage == ROLL) begin
                         logic signed [31:0] ct;
                         ct = ph_ball_y - 32'sd9437184;
@@ -453,6 +503,40 @@ module bowling_game
                         if (stage == REPLAY) begin
                             if (!replay_end) begin replay_end <= 1; timer <= 8'd60; end
                             else if (timer == 0) begin stage <= SWEEP; timer <= 8'd45; anim <= 0; end
+                        end else if (chaos) begin
+                            // ---------------------------------------- chaos: one ball per shot
+                            logic [3:0] k;
+                            logic strike, cleared, thit;
+                            logic [4:0] base;
+                            logic [6:0] pts;
+                            logic [7:0] np;
+                            logic [2:0] run;
+                            k = popc(t_rack & ~ph_mask);
+                            strike = t_rack == 10'h3FF && ph_mask == 0;
+                            cleared = ph_mask == 0;
+                            thit = target_pin < 10 && t_rack[target_pin] && !ph_mask[target_pin];
+                            base = 5'(k) + (strike ? 5'd10 : 5'd0);
+                            pts = pu == 3'(PU_X3) ? 7'(base) * 7'd3 : pu == 3'(PU_X2) ? {1'b0, base, 1'b0} : {2'b0, base};
+                            run = strike ? 3'(streak[0]) + 3'd1 : 3'd0;
+                            case (lv.kind)
+                                2'(G_SCORE):  np = 8'(cprog) + 8'(pts);
+                                2'(G_CLEAR):  np = 8'(cprog) + (cleared ? 8'd1 : 8'd0);
+                                2'(G_TARGET): np = 8'(cprog) + (thit ? 8'd1 : 8'd0);
+                                default:      np = 8'(run) > 8'(cprog) ? 8'(run) : 8'(cprog);
+                            endcase
+                            cprog <= np > 8'd127 ? 7'd127 : 7'(np);
+                            cshot <= cshot + 1'b1; last_pts <= pts;
+                            knocked <= k; pins_this_ball <= k;
+                            streak[0] <= strike ? (streak[0] == 3 ? 2'd3 : streak[0] + 1'b1) : 2'd0;
+                            banner <= strike ? (streak[0] >= 2 ? B_TURKEY : streak[0] == 1 ? B_DOUBLE : B_STRIKE) :
+                                      (lv.kind == 2'(G_CLEAR) && cleared) ? B_CLEARED :
+                                      thit ? B_TARGET : (ph_gutter && k == 0) ? B_GUTTER : k == 0 ? B_MISS :
+                                      (t_rack == 10'h3FF && !ph_mask[0] && !ph_mask[4] && (ph_mask & 10'b0011001010) != 0 &&
+                                       (ph_mask & 10'b1100100100) != 0) ? B_SPLIT : B_COUNT;
+                            result_cue <= strike || cleared || thit ? 2'd1 : (ph_gutter && k == 0) ? 2'd3 : 2'd0;
+                            rack_next <= 10'h3FF; ball_next <= 1; frame_done <= 1;
+                            last_was_strike <= strike;
+                            stage <= RESULT; timer <= 8'd150; anim <= 0;
                         end else begin
                             // ---------------------------------------- score this ball
                             logic [3:0] k, prev;
@@ -507,7 +591,7 @@ module bowling_game
                 if (timer == 0 || (!cpu_turn && anim > 8'd40 && ((c_down && !c_prev) || (z_down && !z_prev)))) begin
                     if (last_was_strike && !replayed) begin
                         stage <= REPLAY; replayed <= 1; replay_end <= 0; anim <= 0; timer <= 0; hit_seen <= 0;
-                        cam_y <= PIN_Y0 - 32'sd13107200; cam_h <= 16'd7680;     // cut to the pin camera
+                        cam_y <= PIN_Y0 - 32'sd13107200; cam_hr <= 16'd7680;    // cut to the pin camera
                         ph_start <= 1;
                     end else begin
                         stage <= SWEEP; timer <= 8'd45; anim <= 0;
@@ -520,7 +604,35 @@ module bowling_game
             // ======================================================== sweep, advance, dolly back
             SWEEP: if (game_ce) begin
                 cam_target <= CAM_SETUP_Y; cam_h_target <= 16'd15360;
-                if (timer == 0) begin
+                if (timer == 0 && chaos) begin
+                    // chaos: the level is decided, or the next shot gets its rack and power-up
+                    banner <= B_NONE; anim <= 0;
+                    if (cshot != 0 && cprog >= lv.goal) begin
+                        logic [3:0] left;
+                        left = lv.shots - cshot;
+                        stage <= LEND; lend_ok <= 1; timer <= 8'd255; result_cue <= 2'd1;
+                        stars <= left >= 2 ? 2'd3 : left >= 1 ? 2'd2 : 2'd1;
+                    end else if (cshot >= lv.shots) begin
+                        stage <= LEND; lend_ok <= 0; timer <= 8'd255; result_cue <= 2'd3; stars <= 0;
+                    end else begin
+                        logic [9:0] nr;
+                        logic [2:0] c;
+                        nr = lv.kind == 2'(G_CLEAR) ? chaos_split(cshot[1:0]) : 10'h3FF;
+                        c = rng[2:0];
+                        if (!lv.pool[c]) c = rng[5:3];
+                        if (!lv.pool[c]) c = 3'd0;
+                        pu <= c; spin_t <= 0;
+                        case (rng[10:8])
+                            3'd0: target_pin <= 4'd3; 3'd1: target_pin <= 4'd4; 3'd2: target_pin <= 4'd5;
+                            3'd3: target_pin <= 4'd6; 3'd4: target_pin <= 4'd7; 3'd5: target_pin <= 4'd8;
+                            3'd6: target_pin <= 4'd9; default: target_pin <= 4'd1;
+                        endcase
+                        if (lv.kind != 2'(G_TARGET)) target_pin <= 4'd15;
+                        stage <= SETUP; ball_no <= 1; frame <= 4'(cshot) + 4'd1;
+                        rack <= nr; t_rack <= nr; ph_start <= 1;
+                    end
+                    frame_done <= 0;
+                end else if (timer == 0) begin
                     logic [9:0] nr;
                     logic last_player, over;
                     last_player = !two_players || player == 1;
@@ -542,8 +654,30 @@ module bowling_game
                 end
             end
             OVER: if (game_ce) begin
-                if ((timer == 0 && player_cpu == 2'b11) || (c_down && !c_prev) || (z_down && !z_prev) || (b_sync[1] && !b_prev[1]))
-                    begin stage <= MENU; anim <= 0; idle_frames <= 0; end
+                if ((c_down && !c_prev) || (z_down && !z_prev) || (b_sync[1] && !b_prev[1]))
+                    begin stage <= MENU; anim <= 0; pu <= 0; end
+            end
+            // ======================================================== chaos: level card in / out
+            LINTRO: if (game_ce) begin
+                cam_target <= CAM_SETUP_Y; cam_h_target <= 16'd15360;
+                if (anim == 8'd240 || (anim > 8'd40 && ((c_down && !c_prev) || (z_down && !z_prev) ||
+                                                       (b_sync != 0 && b_prev == 0)))) begin
+                    stage <= SWEEP; timer <= 8'd1; anim <= 0; frame_done <= 0;
+                end
+            end
+            LEND: if (game_ce) begin
+                if (timer == 0 || (anim > 8'd60 && ((c_down && !c_prev) || (z_down && !z_prev) ||
+                                                    (b_sync != 0 && b_prev == 0)))) begin
+                    anim <= 0; cshot <= 0; cprog <= 0; streak[0] <= 0; pu <= 0; target_pin <= 4'd15;
+                    if (lend_ok) begin
+                        if (clevel == 3'd7) begin stage <= OVER; chaos_win <= 1; timer <= 8'd255; end
+                        else begin clevel <= clevel + 1'b1; stage <= LINTRO; end
+                    end else begin
+                        lives <= lives - 1'b1;
+                        if (lives <= 1) begin stage <= OVER; chaos_win <= 0; timer <= 8'd255; end
+                        else stage <= LINTRO;
+                    end
+                end
             end
             default: stage <= MENU;
             endcase
