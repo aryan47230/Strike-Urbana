@@ -1,0 +1,20 @@
+{"wdb": "physics_xcheck_tb_snap.wdb", "tops": ["bowling_pkg", "physics_xcheck_tb"],
+ "waves": [
+  ["div", "Handshake with the testbench"],
+  ["/physics_xcheck_tb/clk", "logic", ""], ["/physics_xcheck_tb/start", "logic", ""], ["/physics_xcheck_tb/step", "logic", ""],
+  ["/physics_xcheck_tb/busy", "logic", ""], ["/physics_xcheck_tb/done", "logic", ""],
+  ["div", "Throw inputs"],
+  ["/physics_xcheck_tb/x0", "array", "dec", "[31:0]"], ["/physics_xcheck_tb/speed", "array", "unsigned", "[16:0]"], ["/physics_xcheck_tb/spin", "array", "dec", "[7:0]"],
+  ["div", "Ball position and spin"],
+  ["/physics_xcheck_tb/ball_x", "array", "dec", "[31:0]", "analog"], ["/physics_xcheck_tb/ball_y", "array", "dec", "[31:0]", "analog"],
+  ["/physics_xcheck_tb/spin_q", "array", "dec", "[15:0]"], ["/physics_xcheck_tb/ball_active", "logic", ""],
+  ["div", "Events and pins"],
+  ["/physics_xcheck_tb/ev_ball_hit", "logic", ""], ["/physics_xcheck_tb/ev_pin_fall", "logic", ""],
+  ["/physics_xcheck_tb/standing_mask", "array", "bin", "[9:0]"],
+  ["div", "Engine internals"],
+  ["/physics_xcheck_tb/dut/st", "array", "", "[5:0]"], ["/physics_xcheck_tb/dut/steps", "array", "unsigned", "[11:0]"],
+  ["/physics_xcheck_tb/dut/pi", "array", "unsigned", "[3:0]"], ["/physics_xcheck_tb/dut/pj", "array", "unsigned", "[3:0]"]],
+ "figs": [
+  {"out": "C:/Users/aryan/ECE385Final/sim/waves/phys_A_throw.wcfg", "t0": 1000000000, "t1": 2660000000},
+  {"out": "C:/Users/aryan/ECE385Final/sim/waves/phys_B_impact.wcfg", "t0": 1515000000, "t1": 1516600000},
+  {"out": "C:/Users/aryan/ECE385Final/sim/waves/phys_C_substep.wcfg", "t0": 1100000000, "t1": 1101200000}]}

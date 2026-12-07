@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<wave_config>
+   <wave_state>
+   </wave_state>
+   <db_ref_list>
+      <db_ref path="audio_equiv_tb_snap.wdb" id="1">
+         <top_modules>
+            <top_module name="bowling_pkg" />
+            <top_module name="audio_equiv_tb" />
+         </top_modules>
+      </db_ref>
+   </db_ref_list>
+   <zoom_setting>
+      <ZoomStartTime time="0 ps"></ZoomStartTime>
+      <ZoomEndTime time="1,000 ps"></ZoomEndTime>
+      <Cursor1Time time="0 ps"></Cursor1Time>
+   </zoom_setting>
+   <column_width_setting>
+      <NameColumnWidth column_width="330"></NameColumnWidth>
+      <ValueColumnWidth column_width="150"></ValueColumnWidth>
+   </column_width_setting>
+   <WVObjectSize size="8" />
+   <wvobject fp_name="/audio_equiv_tb/clk" type="logic">
+      <obj_property name="ElementShortName">clk</obj_property>
+      <obj_property name="ObjectShortName">clk</obj_property>
+   </wvobject>
+   <wvobject fp_name="/audio_equiv_tb/rst" type="logic">
+      <obj_property name="ElementShortName">rst</obj_property>
+      <obj_property name="ObjectShortName">rst</obj_property>
+   </wvobject>
+   <wvobject fp_name="/audio_equiv_tb/rolling" type="logic">
+      <obj_property name="ElementShortName">rolling</obj_property>
+      <obj_property name="ObjectShortName">rolling</obj_property>
+   </wvobject>
+   <wvobject fp_name="/audio_equiv_tb/music_enable" type="logic">
+      <obj_property name="ElementShortName">music_enable</obj_property>
+      <obj_property name="ObjectShortName">music_enable</obj_property>
+   </wvobject>
+   <wvobject fp_name="/audio_equiv_tb/cue" type="array">
+      <obj_property name="ElementShortName">cue[1:0]</obj_property>
+      <obj_property name="ObjectShortName">cue[1:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject type="divider" fp_name="divider5">
+      <obj_property name="label">PWM: new packed ROM vs rev9 reference</obj_property>
+      <obj_property name="DisplayName">label</obj_property>
+   </wvobject>
+   <wvobject fp_name="/audio_equiv_tb/pwm_new" type="logic">
+      <obj_property name="ElementShortName">pwm_new</obj_property>
+      <obj_property name="ObjectShortName">pwm_new</obj_property>
+   </wvobject>
+   <wvobject fp_name="/audio_equiv_tb/pwm_ref" type="logic">
+      <obj_property name="ElementShortName">pwm_ref</obj_property>
+      <obj_property name="ObjectShortName">pwm_ref</obj_property>
+   </wvobject>
+</wave_config>

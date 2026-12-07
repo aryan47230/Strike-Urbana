@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<wave_config>
+   <wave_state>
+   </wave_state>
+   <db_ref_list>
+      <db_ref path="cpu_think_tb_snap.wdb" id="1">
+         <top_modules>
+            <top_module name="bowling_pkg" />
+            <top_module name="cpu_think_tb" />
+         </top_modules>
+      </db_ref>
+   </db_ref_list>
+   <zoom_setting>
+      <ZoomStartTime time="0 ps"></ZoomStartTime>
+      <ZoomEndTime time="1,000 ps"></ZoomEndTime>
+      <Cursor1Time time="0 ps"></Cursor1Time>
+   </zoom_setting>
+   <column_width_setting>
+      <NameColumnWidth column_width="330"></NameColumnWidth>
+      <ValueColumnWidth column_width="150"></ValueColumnWidth>
+   </column_width_setting>
+   <WVObjectSize size="26" />
+   <wvobject type="divider" fp_name="divider0">
+      <obj_property name="label">Tick and buttons</obj_property>
+      <obj_property name="DisplayName">label</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/game_ce" type="logic">
+      <obj_property name="ElementShortName">game_ce</obj_property>
+      <obj_property name="ObjectShortName">game_ce</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/buttons" type="array">
+      <obj_property name="ElementShortName">buttons[1:0]</obj_property>
+      <obj_property name="ObjectShortName">buttons[1:0]</obj_property>
+      <obj_property name="Radix">BINARYRADIX</obj_property>
+   </wvobject>
+   <wvobject type="divider" fp_name="divider3">
+      <obj_property name="label">Game state (stage 0 MENU, 1 SETUP, 2 ROLL, 3 RESULT, 6 SWEEP, 7 OVER, 8 THINK, 9 LINTRO, 10 LEND)</obj_property>
+      <obj_property name="DisplayName">label</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/stage" type="array">
+      <obj_property name="ElementShortName">stage[3:0]</obj_property>
+      <obj_property name="ObjectShortName">stage[3:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/frame" type="array">
+      <obj_property name="ElementShortName">frame[3:0]</obj_property>
+      <obj_property name="ObjectShortName">frame[3:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/ball_no" type="array">
+      <obj_property name="ElementShortName">ball_no[1:0]</obj_property>
+      <obj_property name="ObjectShortName">ball_no[1:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/player" type="logic">
+      <obj_property name="ElementShortName">player</obj_property>
+      <obj_property name="ObjectShortName">player</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/cpu_turn" type="logic">
+      <obj_property name="ElementShortName">cpu_turn</obj_property>
+      <obj_property name="ObjectShortName">cpu_turn</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/cpu_level" type="array">
+      <obj_property name="ElementShortName">cpu_level[1:0]</obj_property>
+      <obj_property name="ObjectShortName">cpu_level[1:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject type="divider" fp_name="divider10">
+      <obj_property name="label">CPU dry runs (Hard)</obj_property>
+      <obj_property name="DisplayName">label</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/display_hold" type="logic">
+      <obj_property name="ElementShortName">display_hold</obj_property>
+      <obj_property name="ObjectShortName">display_hold</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/game/dry" type="logic">
+      <obj_property name="ElementShortName">dry</obj_property>
+      <obj_property name="ObjectShortName">dry</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/game/cand" type="array">
+      <obj_property name="ElementShortName">cand[3:0]</obj_property>
+      <obj_property name="ObjectShortName">cand[3:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/game/best_cand" type="array">
+      <obj_property name="ElementShortName">best_cand[3:0]</obj_property>
+      <obj_property name="ObjectShortName">best_cand[3:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/game/best_pins" type="array">
+      <obj_property name="ElementShortName">best_pins[3:0]</obj_property>
+      <obj_property name="ObjectShortName">best_pins[3:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/game/plan_done" type="logic">
+      <obj_property name="ElementShortName">plan_done</obj_property>
+      <obj_property name="ObjectShortName">plan_done</obj_property>
+   </wvobject>
+   <wvobject type="divider" fp_name="divider17">
+      <obj_property name="label">Physics handshake</obj_property>
+      <obj_property name="DisplayName">label</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/ph_start" type="logic">
+      <obj_property name="ElementShortName">ph_start</obj_property>
+      <obj_property name="ObjectShortName">ph_start</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/ph_step" type="logic">
+      <obj_property name="ElementShortName">ph_step</obj_property>
+      <obj_property name="ObjectShortName">ph_step</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/ph_busy" type="logic">
+      <obj_property name="ElementShortName">ph_busy</obj_property>
+      <obj_property name="ObjectShortName">ph_busy</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/ph_done" type="logic">
+      <obj_property name="ElementShortName">ph_done</obj_property>
+      <obj_property name="ObjectShortName">ph_done</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/ph_x0" type="array">
+      <obj_property name="ElementShortName">ph_x0[31:0]</obj_property>
+      <obj_property name="ObjectShortName">ph_x0[31:0]</obj_property>
+      <obj_property name="Radix">SIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/ph_speed" type="array">
+      <obj_property name="ElementShortName">ph_speed[16:0]</obj_property>
+      <obj_property name="ObjectShortName">ph_speed[16:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/ph_spin" type="array">
+      <obj_property name="ElementShortName">ph_spin[7:0]</obj_property>
+      <obj_property name="ObjectShortName">ph_spin[7:0]</obj_property>
+      <obj_property name="Radix">SIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/cpu_think_tb/ph_mask" type="array">
+      <obj_property name="ElementShortName">ph_mask[9:0]</obj_property>
+      <obj_property name="ObjectShortName">ph_mask[9:0]</obj_property>
+      <obj_property name="Radix">BINARYRADIX</obj_property>
+   </wvobject>
+</wave_config>

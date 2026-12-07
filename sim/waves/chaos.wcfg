@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<wave_config>
+   <wave_state>
+   </wave_state>
+   <db_ref_list>
+      <db_ref path="chaos_flow_tb_snap.wdb" id="1">
+         <top_modules>
+            <top_module name="bowling_pkg" />
+            <top_module name="chaos_flow_tb" />
+         </top_modules>
+      </db_ref>
+   </db_ref_list>
+   <zoom_setting>
+      <ZoomStartTime time="0 ps"></ZoomStartTime>
+      <ZoomEndTime time="1,000 ps"></ZoomEndTime>
+      <Cursor1Time time="0 ps"></Cursor1Time>
+   </zoom_setting>
+   <column_width_setting>
+      <NameColumnWidth column_width="330"></NameColumnWidth>
+      <ValueColumnWidth column_width="150"></ValueColumnWidth>
+   </column_width_setting>
+   <WVObjectSize size="29" />
+   <wvobject type="divider" fp_name="divider0">
+      <obj_property name="label">Tick and buttons</obj_property>
+      <obj_property name="DisplayName">label</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/game_ce" type="logic">
+      <obj_property name="ElementShortName">game_ce</obj_property>
+      <obj_property name="ObjectShortName">game_ce</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/buttons" type="array">
+      <obj_property name="ElementShortName">buttons[1:0]</obj_property>
+      <obj_property name="ObjectShortName">buttons[1:0]</obj_property>
+      <obj_property name="Radix">BINARYRADIX</obj_property>
+   </wvobject>
+   <wvobject type="divider" fp_name="divider3">
+      <obj_property name="label">Game state (stage 0 MENU, 1 SETUP, 2 ROLL, 3 RESULT, 6 SWEEP, 7 OVER, 8 THINK, 9 LINTRO, 10 LEND)</obj_property>
+      <obj_property name="DisplayName">label</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/stage" type="array">
+      <obj_property name="ElementShortName">stage[3:0]</obj_property>
+      <obj_property name="ObjectShortName">stage[3:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/frame" type="array">
+      <obj_property name="ElementShortName">frame[3:0]</obj_property>
+      <obj_property name="ObjectShortName">frame[3:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/ball_no" type="array">
+      <obj_property name="ElementShortName">ball_no[1:0]</obj_property>
+      <obj_property name="ObjectShortName">ball_no[1:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/player" type="logic">
+      <obj_property name="ElementShortName">player</obj_property>
+      <obj_property name="ObjectShortName">player</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/cpu_turn" type="logic">
+      <obj_property name="ElementShortName">cpu_turn</obj_property>
+      <obj_property name="ObjectShortName">cpu_turn</obj_property>
+   </wvobject>
+   <wvobject type="divider" fp_name="divider9">
+      <obj_property name="label">Chaos level state</obj_property>
+      <obj_property name="DisplayName">label</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/chaos" type="logic">
+      <obj_property name="ElementShortName">chaos</obj_property>
+      <obj_property name="ObjectShortName">chaos</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/clevel" type="array">
+      <obj_property name="ElementShortName">clevel[3:0]</obj_property>
+      <obj_property name="ObjectShortName">clevel[3:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/lives" type="array">
+      <obj_property name="ElementShortName">lives[1:0]</obj_property>
+      <obj_property name="ObjectShortName">lives[1:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/cshot" type="array">
+      <obj_property name="ElementShortName">cshot[3:0]</obj_property>
+      <obj_property name="ObjectShortName">cshot[3:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/shots" type="array">
+      <obj_property name="ElementShortName">shots[3:0]</obj_property>
+      <obj_property name="ObjectShortName">shots[3:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/cprog" type="array">
+      <obj_property name="ElementShortName">cprog[6:0]</obj_property>
+      <obj_property name="ObjectShortName">cprog[6:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/goal" type="array">
+      <obj_property name="ElementShortName">goal[6:0]</obj_property>
+      <obj_property name="ObjectShortName">goal[6:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/lend_ok" type="logic">
+      <obj_property name="ElementShortName">lend_ok</obj_property>
+      <obj_property name="ObjectShortName">lend_ok</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/chaos_win" type="logic">
+      <obj_property name="ElementShortName">chaos_win</obj_property>
+      <obj_property name="ObjectShortName">chaos_win</obj_property>
+   </wvobject>
+   <wvobject type="divider" fp_name="divider19">
+      <obj_property name="label">Tools and hazards</obj_property>
+      <obj_property name="DisplayName">label</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/jump_en" type="logic">
+      <obj_property name="ElementShortName">jump_en</obj_property>
+      <obj_property name="ObjectShortName">jump_en</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/ph_jump" type="logic">
+      <obj_property name="ElementShortName">ph_jump</obj_property>
+      <obj_property name="ObjectShortName">ph_jump</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/ph_jumped" type="logic">
+      <obj_property name="ElementShortName">ph_jumped</obj_property>
+      <obj_property name="ObjectShortName">ph_jumped</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/ph_picked" type="logic">
+      <obj_property name="ElementShortName">ph_picked</obj_property>
+      <obj_property name="ObjectShortName">ph_picked</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/ph_blocked" type="logic">
+      <obj_property name="ElementShortName">ph_blocked</obj_property>
+      <obj_property name="ObjectShortName">ph_blocked</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/ph_pk" type="array">
+      <obj_property name="ElementShortName">ph_pk[2:0]</obj_property>
+      <obj_property name="ObjectShortName">ph_pk[2:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/ph_ball_z" type="array">
+      <obj_property name="ElementShortName">ph_ball_z[23:0]</obj_property>
+      <obj_property name="ObjectShortName">ph_ball_z[23:0]</obj_property>
+      <obj_property name="Radix">SIGNEDDECRADIX</obj_property>
+      <obj_property name="WaveformStyle">STYLE_ANALOG</obj_property>
+      <obj_property name="CellHeight">110</obj_property>
+      <obj_property name="AnalogInterpolation">ANALOG_INTERPOLATION_LINEAR</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/ph_ball_y" type="array">
+      <obj_property name="ElementShortName">ph_ball_y[31:0]</obj_property>
+      <obj_property name="ObjectShortName">ph_ball_y[31:0]</obj_property>
+      <obj_property name="Radix">SIGNEDDECRADIX</obj_property>
+      <obj_property name="WaveformStyle">STYLE_ANALOG</obj_property>
+      <obj_property name="CellHeight">110</obj_property>
+      <obj_property name="AnalogInterpolation">ANALOG_INTERPOLATION_LINEAR</obj_property>
+   </wvobject>
+   <wvobject fp_name="/chaos_flow_tb/ph_mask" type="array">
+      <obj_property name="ElementShortName">ph_mask[9:0]</obj_property>
+      <obj_property name="ObjectShortName">ph_mask[9:0]</obj_property>
+      <obj_property name="Radix">BINARYRADIX</obj_property>
+   </wvobject>
+</wave_config>

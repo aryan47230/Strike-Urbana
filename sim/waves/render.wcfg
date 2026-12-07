@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<wave_config>
+   <wave_state>
+   </wave_state>
+   <db_ref_list>
+      <db_ref path="rf_batch.wdb" id="1">
+         <top_modules>
+            <top_module name="bowling_pkg" />
+            <top_module name="renderer_frame_tb" />
+         </top_modules>
+      </db_ref>
+   </db_ref_list>
+   <zoom_setting>
+      <ZoomStartTime time="0 ps"></ZoomStartTime>
+      <ZoomEndTime time="1,000 ps"></ZoomEndTime>
+      <Cursor1Time time="0 ps"></Cursor1Time>
+   </zoom_setting>
+   <column_width_setting>
+      <NameColumnWidth column_width="330"></NameColumnWidth>
+      <ValueColumnWidth column_width="150"></ValueColumnWidth>
+   </column_width_setting>
+   <WVObjectSize size="19" />
+   <wvobject type="divider" fp_name="divider0">
+      <obj_property name="label">Beam position</obj_property>
+      <obj_property name="DisplayName">label</obj_property>
+   </wvobject>
+   <wvobject fp_name="/renderer_frame_tb/clk" type="logic">
+      <obj_property name="ElementShortName">clk</obj_property>
+      <obj_property name="ObjectShortName">clk</obj_property>
+   </wvobject>
+   <wvobject fp_name="/renderer_frame_tb/dx" type="array">
+      <obj_property name="ElementShortName">dx[9:0]</obj_property>
+      <obj_property name="ObjectShortName">dx[9:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/renderer_frame_tb/dy" type="array">
+      <obj_property name="ElementShortName">dy[9:0]</obj_property>
+      <obj_property name="ObjectShortName">dy[9:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/renderer_frame_tb/frame_ce" type="logic">
+      <obj_property name="ElementShortName">frame_ce</obj_property>
+      <obj_property name="ObjectShortName">frame_ce</obj_property>
+   </wvobject>
+   <wvobject type="divider" fp_name="divider5">
+      <obj_property name="label">Renderer control</obj_property>
+      <obj_property name="DisplayName">label</obj_property>
+   </wvobject>
+   <wvobject fp_name="/renderer_frame_tb/dut/fst" type="array">
+      <obj_property name="ElementShortName">fst[6:0]</obj_property>
+      <obj_property name="ObjectShortName">fst[6:0]</obj_property>
+   </wvobject>
+   <wvobject fp_name="/renderer_frame_tb/dut/div_go" type="logic">
+      <obj_property name="ElementShortName">div_go</obj_property>
+      <obj_property name="ObjectShortName">div_go</obj_property>
+   </wvobject>
+   <wvobject fp_name="/renderer_frame_tb/dut/div_done" type="logic">
+      <obj_property name="ElementShortName">div_done</obj_property>
+      <obj_property name="ObjectShortName">div_done</obj_property>
+   </wvobject>
+   <wvobject fp_name="/renderer_frame_tb/dut/sq_go" type="logic">
+      <obj_property name="ElementShortName">sq_go</obj_property>
+      <obj_property name="ObjectShortName">sq_go</obj_property>
+   </wvobject>
+   <wvobject fp_name="/renderer_frame_tb/dut/sq_done" type="logic">
+      <obj_property name="ElementShortName">sq_done</obj_property>
+      <obj_property name="ObjectShortName">sq_done</obj_property>
+   </wvobject>
+   <wvobject type="divider" fp_name="divider11">
+      <obj_property name="label">Pixel out (4-bit per channel)</obj_property>
+      <obj_property name="DisplayName">label</obj_property>
+   </wvobject>
+   <wvobject fp_name="/renderer_frame_tb/red" type="array">
+      <obj_property name="ElementShortName">red[3:0]</obj_property>
+      <obj_property name="ObjectShortName">red[3:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+      <obj_property name="WaveformStyle">STYLE_ANALOG</obj_property>
+      <obj_property name="CellHeight">110</obj_property>
+      <obj_property name="AnalogInterpolation">ANALOG_INTERPOLATION_LINEAR</obj_property>
+   </wvobject>
+   <wvobject fp_name="/renderer_frame_tb/green" type="array">
+      <obj_property name="ElementShortName">green[3:0]</obj_property>
+      <obj_property name="ObjectShortName">green[3:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+      <obj_property name="WaveformStyle">STYLE_ANALOG</obj_property>
+      <obj_property name="CellHeight">110</obj_property>
+      <obj_property name="AnalogInterpolation">ANALOG_INTERPOLATION_LINEAR</obj_property>
+   </wvobject>
+   <wvobject fp_name="/renderer_frame_tb/blue" type="array">
+      <obj_property name="ElementShortName">blue[3:0]</obj_property>
+      <obj_property name="ObjectShortName">blue[3:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+      <obj_property name="WaveformStyle">STYLE_ANALOG</obj_property>
+      <obj_property name="CellHeight">110</obj_property>
+      <obj_property name="AnalogInterpolation">ANALOG_INTERPOLATION_LINEAR</obj_property>
+   </wvobject>
+   <wvobject fp_name="/renderer_frame_tb/hud_mode" type="array">
+      <obj_property name="ElementShortName">hud_mode[1:0]</obj_property>
+      <obj_property name="ObjectShortName">hud_mode[1:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+   <wvobject fp_name="/renderer_frame_tb/hud_rgb" type="array">
+      <obj_property name="ElementShortName">hud_rgb[11:0]</obj_property>
+      <obj_property name="ObjectShortName">hud_rgb[11:0]</obj_property>
+      <obj_property name="Radix">HEXRADIX</obj_property>
+   </wvobject>
+   <wvobject type="divider" fp_name="divider17">
+      <obj_property name="label">Scene</obj_property>
+      <obj_property name="DisplayName">label</obj_property>
+   </wvobject>
+   <wvobject fp_name="/renderer_frame_tb/stage" type="array">
+      <obj_property name="ElementShortName">stage[3:0]</obj_property>
+      <obj_property name="ObjectShortName">stage[3:0]</obj_property>
+      <obj_property name="Radix">UNSIGNEDDECRADIX</obj_property>
+   </wvobject>
+</wave_config>

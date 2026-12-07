@@ -21,3 +21,6 @@ sdk/
 /sim/results/
 __pycache__/
 sim/xsim_work/
+sim/xsim_gui/
+build_rev*.out
+build_rev*.err
