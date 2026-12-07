@@ -1,4 +1,4 @@
-"""Generate the rev11 HUD ROMs (original art, AI-assisted; cite per course policy).
+"""Generate the rev12 HUD ROMs (original art, AI-assisted; cite per course policy).
 
   hud_text.mem   64 lines x 64 columns of glyph ids (6 bit): every fixed HUD sentence lives in
                  one block RAM instead of LUT multiplexers (line numbers: T_* in bowling_hud.sv)
@@ -35,18 +35,16 @@ def ctr(s, w):
 
 
 # ------------------------------------------------------------------ text lines
-LEVELS = ["WARM UP", "ICE RINK", "SLICK TRICK", "SPLIT CITY", "SANDSTORM", "BULLSEYE",
-          "TURBO LANE", "STRIKE STREAK"]
-HINTS = ["STRIKES ARE WORTH 10 BONUS POINTS",
+LEVELS = ["FIRST ROLL", "ICE RINK", "HOP OVER", "GUTTER ALLEY", "IRON PINS",
+          "HOOK AROUND", "TWIN PINS"]
+HINTS = ["KNOCK DOWN PINS. A STRIKE ADDS 10 MORE",
          "ICE SPEEDS THE BALL UP. NO HOOK ON ICE",
-         "THE DARK SLICK FLIPS YOUR HOOK",
-         "CLEAR THE SPLIT. TWO OF FOUR TO PASS",
-         "SAND SLOWS THE BALL. MIND THE WIND",
-         "KNOCK DOWN THE GOLD PIN",
-         "BOOST ARROWS  A SLICK AND A CROSSWIND",
-         "THREE STRIKES IN A ROW TO BEAT CHAOS"]
-PUS = ["NO POWER-UP", "BIG BALL", "GUARDRAILS", "HEAVY BALL", "SUPER SPIN", "DOUBLE SCORE",
-       "TRIPLE SCORE", "SLOW-MO"]
+         "PRESS C WHILE ROLLING TO JUMP THE WALL",
+         "NARROW LANE AND WIND. GRAB THE RAILS",
+         "IRON PINS ONLY FALL TO THE HEAVY BALL",
+         "GRAB SUPER SPIN. HOOK AROUND THE WALL",
+         "GRAB THE BIG BALL TO HIT BOTH PINS"]
+PUS = ["", "BIG BALL", "GUARDRAILS", "HEAVY BALL", "SUPER SPIN", "SPLIT BALL"]   # index = pickup kind
 T = [""] * 64
 T[1] = " STICK L/R CHOOSE  UP/DN OPTION  Z START"
 T[2] = "NO NUNCHUK  BTN1 STRAIGHT  BTN2 SPIN"
@@ -58,31 +56,27 @@ T[7] = "     GAME OVER   Z OR C FOR MENU"
 T[8] = "   YOU DROPPED THE BALL  TRY AGAIN"
 T[9] = ctr("Z OR C TO START THE LEVEL", 40)
 T[10] = ctr("Z OR C TO CONTINUE", 40)
-T[11] = ctr("SPINNING FOR A POWER-UP...", 40)
 for i, n in enumerate(LEVELS):
     T[12 + i] = n                                   # panel (left aligned)
     T[54 + i] = ctr(n, 20)                          # level card (centred, 2x)
 for i, h in enumerate(HINTS):
-    T[20 + i] = ctr(h, 40)
+    T[22 + i] = ctr(h, 40)
 for i, n in enumerate(PUS):
-    T[28 + i] = n
-T[36] = " SCORE ## IN # SHOTS"                       # digits: cols 7,8 and 13
-T[37] = " CLEAR # OF # SPLITS"                       # cols 7, 12
-T[38] = "HIT GOLD PIN # OF #"                        # cols 13, 18
-T[39] = " # STRIKES IN A ROW"                        # col 1
+    T[32 + i] = n
+T[38] = " SCORE ## IN # SHOTS"                       # digits: cols 7,8 and 13
+T[39] = " CLEAR # OF # SPLITS"                       # cols 7, 12
 for i, n in enumerate(["PRACTICE", "2 PLAYERS", "VS CPU", "CHAOS MODE"]):
     T[40 + i] = ctr(n, 20)
 for i, d in enumerate(["TEN FRAMES ON YOUR OWN. LEARN THE SWING",
                        "TWO BOWLERS TAKE TURNS ON ONE LANE",
                        "TAKE ON THE CPU  EASY  MEDIUM OR HARD",
-                       "8 LEVELS  POWER-UPS  HAZARDS  3 LIVES"]):
+                       "7 LEVELS  WALLS  JUMPS  POWER-UPS"]):
     T[44 + i] = ctr(d, 40)
 T[48] = ctr("<  CPU  EASY  >", 20)
 T[49] = ctr("< CPU  MEDIUM >", 20)
 T[50] = ctr("<  CPU  HARD  >", 20)
-T[51] = "  < START LEVEL # >"                        # digit col 16
+T[51] = "  < START LEVEL ## >"                       # digit cols 16, 17
 T[52] = ctr("TEN FRAMES", 20)
-T[53] = ctr("UP/DOWN TO CHANGE", 20)
 for i, t in enumerate(T):
     assert len(t) <= 64 and all(gid(c) != 36 or c in " #" for c in t), (i, t)
 with open(A / "hud_text.mem", "w") as f:
@@ -199,6 +193,20 @@ def coin(ch):
     return ic
 
 
+def split():
+    ic = canvas()
+    def f(x, y):
+        for cx, cy in ((4.6, 10.5), (11.4, 10.5)):
+            if math.hypot(x - cx, y - cy) < 3.4:
+                return 10 if math.hypot(x - cx + 1, y - cy + 1) < 1.2 else 12
+        if 1 <= y <= 6 and abs(abs(x - 8) - (6 - y) * 0.6) < 0.8:
+            return 15
+        return 0
+    fill(ic, f)
+    outline(ic)
+    return ic
+
+
 def hourglass():
     ic = canvas()
     def f(x, y):
@@ -232,7 +240,7 @@ def star(full):
     return ic
 
 
-ICONS = [heart(True), heart(False), ball(7.3), rails(), heavy(), spin(), coin("2"), coin("3"),
+ICONS = [heart(True), heart(False), ball(7.3), rails(), heavy(), spin(), split(), coin("2"),
          hourglass(), star(True), star(False)] + [canvas() for _ in range(5)]
 with open(A / "hud_icons.mem", "w") as f:
     for ic in ICONS:

@@ -23,12 +23,26 @@ module bowling_physics
     input  logic [15:0] seed,
     input  logic [9:0]  standing_in,
     input  logic signed [31:0] oil_end,
-    // rev11 chaos modifiers (all 0 outside Chaos mode: the bit-exact model still applies)
-    input  logic big_ball, heavy, rails, spin_x2,
+    // chaos level features (all 0 outside Chaos mode: the bit-exact model still applies)
+    input  logic tick,                        // once per frame: moving walls advance while idle
+    input  logic replay,                      // with start: same wall phase and jump as the last throw
+    input  logic jump,                        // level: jump as soon as the ball is on the lane (once a shot)
+    input  logic iron, narrow,
     input  logic [2:0] hz_ta, hz_tb,
     input  logic [5:0] hz_a0, hz_a1, hz_b0, hz_b1,
     input  logic signed [2:0] wind,
+    input  chaos_wall_t wall0, wall1,
+    input  logic [5:0] ramp_y,
+    input  logic signed [5:0] ramp_x,
+    input  logic [2:0] pk,
+    input  logic [5:0] pk_y,
+    input  logic signed [5:0] pk_x,
     output logic busy, done,
+    output logic signed [23:0] ball_z,
+    output logic signed [31:0] ball2_x, ball2_y,
+    output logic ball2_active,
+    output logic signed [31:0] wall_x [0:1],
+    output logic picked, blocked, jumped,
     output logic signed [31:0] ball_x, ball_y,
     output logic ball_active, gutter,
     output logic signed [15:0] spin_q,
@@ -64,6 +78,11 @@ module bowling_physics
     logic [11:0] tilt [0:10], trate [0:10];
     logic signed [15:0] ux [0:10], uy [0:10];
     logic [7:0]  timer [0:10], chance [0:10];
+    // chaos: flight, second ball, walls
+    logic signed [23:0] bz, bvz;
+    logic replaying, jrec;
+    logic [11:0] jstep;
+    logic signed [31:0] blk_lim;
     logic [15:0] lfsr;
     logic [11:0] steps;
     logic [7:0]  quiet;
@@ -113,6 +132,8 @@ module bowling_physics
     logic signed [42:0] mp;
     assign mp = ma * mb;
 
+    logic air;
+    assign air = bz != 0 || bvz != 0;
     // zone parameters of the ball (combinational on the current ball y)
     logic signed [8:0] z_hook;
     logic [7:0] z_dec;
@@ -129,26 +150,36 @@ module bowling_physics
         hz = 3'(HZ_NONE);
         if (y[BALL][31:26] == 0) begin
             if (hz_ta != 0 && yu >= hz_a0 && yu < hz_a1) hz = hz_ta;
-            else if (hz_tb != 0 && yu >= hz_b0 && yu < hz_b1) hz = hz_tb;
         end
         case (hz)
             3'(HZ_ICE):   begin z_hook = 0; z_drag = 15'(DRAG_ICE); z_dec = 0; end
-            3'(HZ_SLICK): begin z_hook = 9'(HOOK_SLICK); z_drag = 15'(DRAG_DRY); z_dec = 0; end
-            3'(HZ_SAND):  begin z_drag = 15'(DRAG_SAND); end
-            3'(HZ_BOOST): begin z_hook = 0; z_drag = 15'(DRAG_BOOST); z_dec = 0; end
             default: ;
         endcase
+        if (air) begin z_hook = 0; z_drag = 0; z_dec = 0; end     // in flight: no lane contact
         vfac = 18'((32'sd2 * SPEED_REF - 32'(vy[BALL])) >>> 8);
     end
-    wire [13:0] ball_r = big_ball ? 14'(BALL_R_BIG) : 14'(BALL_R);
-    wire signed [31:0] rail_x = big_ball ? 32'(RAIL_X_BIG) : 32'(RAIL_X);
+    wire pu_big   = picked && pk == 3'(PK_BIG);
+    wire pu_rails = picked && pk == 3'(PK_RAILS);
+    wire pu_heavy = picked && pk == 3'(PK_HEAVY);
+    wire pu_spin  = picked && pk == 3'(PK_SPIN);
+    wire iron_lock = iron && !pu_heavy;        // iron pins only fall to the heavy ball
+    wire [13:0] ball_r = pu_big ? 14'(BALL_R_BIG) : 14'(BALL_R);
+    wire signed [31:0] ball_rq = pu_big ? 32'sd524288 : 32'sd278528;      // radius, Q16
+    wire signed [31:0] rail_x = narrow ? 32'(RAIL_XN) : pu_big ? 32'(RAIL_X_BIG) : 32'(RAIL_X);
+    wire signed [31:0] lane_h = narrow ? 32'(NARROW_HALF) : 32'(LANE_HALF);
+    wire signed [31:0] gut_x  = narrow ? 32'(GUTTER_XN) : 32'(GUTTER_X);
+    // rev12 (cut to fit): fixed walls only, and only wall0 is used
+    always_comb begin
+        wall_x[0] = 32'(wall0.x) <<< 17;
+        wall_x[1] = 32'sd0;
+    end
 
     logic signed [15:0] f_p, f_s;
     always_comb begin
-        f_p = s_ball ? (heavy ? 16'(K_HEAVY_BALL) : 16'(K_FROM_BALL)) :
-              p_ball ? (heavy ? 16'(K_HEAVY_BACK) : 16'(K_FROM_PIN_TO_BALL)) : 16'(K_PIN_PIN);
-        f_s = p_ball ? (heavy ? 16'(K_HEAVY_BALL) : 16'(K_FROM_BALL)) :
-              s_ball ? (heavy ? 16'(K_HEAVY_BACK) : 16'(K_FROM_PIN_TO_BALL)) : 16'(K_PIN_PIN);
+        f_p = s_ball ? (pu_heavy ? 16'(K_HEAVY_BALL) : 16'(K_FROM_BALL)) :
+              p_ball ? (pu_heavy ? 16'(K_HEAVY_BACK) : 16'(K_FROM_PIN_TO_BALL)) : 16'(K_PIN_PIN);
+        f_s = p_ball ? (pu_heavy ? 16'(K_HEAVY_BALL) : 16'(K_FROM_BALL)) :
+              s_ball ? (pu_heavy ? 16'(K_HEAVY_BACK) : 16'(K_FROM_PIN_TO_BALL)) : 16'(K_PIN_PIN);
     end
 
     always_comb begin
@@ -156,7 +187,7 @@ module bowling_physics
         case (st)
             ST_L0: begin ma = 25'(speed); mb = 18'(angle); end
             ST_L1: begin ma = 25'(tmp); mb = 18'(TAN_STEP); end
-            ST_B0: begin ma = spin_x2 ? 25'(spin_q) <<< 1 : 25'(spin_q); mb = 18'(z_hook); end
+            ST_B0: begin ma = pu_spin ? 25'(spin_q) <<< 2 : 25'(spin_q); mb = 18'(z_hook); end
             ST_B1: begin ma = 25'(tmp); mb = vfac; end
             ST_B2: begin ma = 25'(spin_q); mb = 18'(z_dec); end
             ST_B3: begin ma = 25'(vy[BALL]); mb = 18'(z_drag); end
@@ -190,7 +221,8 @@ module bowling_physics
 
     // ---------------------------------------------------------------- outputs
     always_comb begin
-        ball_x = x[BALL]; ball_y = y[BALL];
+        ball_x = x[BALL]; ball_y = y[BALL]; ball_z = bz;
+        ball2_x = 0; ball2_y = 0; ball2_active = 0;     // split ball cut
         for (int i = 0; i < 10; i++) begin
             pin_x[i] = x[i]; pin_y[i] = y[i]; pin_state[i] = pst[i]; pin_tilt[i] = tilt[i];
             pin_ux[i] = ux[i]; pin_uy[i] = uy[i];
@@ -214,6 +246,8 @@ module bowling_physics
         if (rst) begin
             st <= ST_IDLE; loaded <= 0; done <= 1; ball_active <= 0; gutter <= 0;
             entry_valid <= 0; entry_x <= 0; spin_q <= 0; lfsr <= 16'hACE1; steps <= 0; quiet <= 0;
+            bz <= 0; bvz <= 0; picked <= 0; blocked <= 0; jumped <= 0;
+            replaying <= 0; jrec <= 0; jstep <= 0; blk_lim <= 0;
             for (int i = 0; i <= 10; i++) begin
                 x[i] <= i < 10 ? PX[i] : 0; y[i] <= i < 10 ? PY[i] : 0; vx[i] <= 0; vy[i] <= 0;
                 pst[i] <= i < 10 ? STANDING : OFF; tilt[i] <= 0; trate[i] <= 0;
@@ -235,6 +269,9 @@ module bowling_physics
                     ball_active <= 1; gutter <= 0; done <= 0; entry_valid <= 0;
                     lfsr <= seed != 0 ? seed : 16'hACE1;
                     steps <= 0; quiet <= 0; loaded <= 0;
+                    bz <= 0; bvz <= 0; picked <= 0; blocked <= 0; jumped <= 0;
+                    replaying <= replay;
+                    if (!replay) jrec <= 0;
                     st <= ST_L0;
                 end else if (step && loaded && !done) st <= ST_B0;
             end
@@ -247,29 +284,55 @@ module bowling_physics
                 else if (gutter) st <= ST_B3;
                 else begin tmp <= mp; st <= ST_B1; end
             end
-            ST_B1: begin vx[BALL] <= vx[BALL] - 24'(mp >>> HOOK_SHIFT) + 24'(wind); st <= ST_B2; end
+            ST_B1: begin vx[BALL] <= vx[BALL] - 24'(mp >>> HOOK_SHIFT) + (24'(wind) <<< WIND_SHIFT); st <= ST_B2; end
             ST_B2: begin spin_q <= spin_q - 16'(mp >>> 12); st <= ST_B3; end
             ST_B3: begin
-                logic signed [23:0] nvy;
-                logic signed [31:0] nbx, nby;
+                logic signed [23:0] nvy, nvx, nz, nvz;
+                logic signed [31:0] nbx, nby, wy, rq;
+                logic signed [15:0] nsp;
+                logic gnd;
                 nvy = vy[BALL] - 24'(mp >>> 20);
                 if (nvy > 24'(VY_CAP)) nvy = 24'(VY_CAP);
+                nvx = vx[BALL]; nsp = spin_q;
                 nbx = x[BALL] + 32'(vx[BALL]);
                 nby = y[BALL] + 32'(nvy);
-                vy[BALL] <= nvy;
-                if (rails && !gutter && absl(nbx) > rail_x) begin
+                rq = ball_rq;
+                if (pu_rails && !gutter && absl(nbx) > rail_x) begin
                     // guardrail: reflect off the rail, keep 3/4 of the sideways speed, halve the spin
                     nbx = nbx < 0 ? -(rail_x <<< 1) - nbx : (rail_x <<< 1) - nbx;
-                    vx[BALL] <= (vx[BALL] >>> 2) - vx[BALL];
-                    spin_q <= spin_q >>> 1;
+                    nvx = (vx[BALL] >>> 2) - vx[BALL];
+                    nsp = spin_q >>> 1;
                     ev_wall <= 1;
-                end else if (!gutter && absl(nbx) > LANE_HALF) begin
-                    gutter <= 1; vx[BALL] <= 0; spin_q <= 0;
-                    nbx = nbx < 0 ? -32'(GUTTER_X) : 32'(GUTTER_X);
+                end else if (!gutter && absl(nbx) > lane_h) begin
+                    gutter <= 1; nvx = 0; nsp = 0;
+                    nbx = nbx < 0 ? -gut_x : gut_x;
                 end
+                // flight: gravity, landing, jump (C)
+                gnd = !air;
+                nz = bz + bvz; nvz = bvz - 24'(GRAV);
+                if (gnd || nz <= 0) begin nz = 0; nvz = 0; end
+                if (gnd && !jumped && (replaying ? (jrec && steps == jstep) : jump)) begin
+                    nvz = 24'(JUMP_VZ); jumped <= 1; jrec <= 1; jstep <= steps;
+                end
+                // wall: a ball lower than the wall bounces back and the shot is over
+                wy = 32'(wall0.y) <<< 20;
+                if (wall0.y != 0 && !blocked && nvy > 0 && y[BALL] + rq < wy && nby + rq >= wy &&
+                    absl(nbx - wall_x[0]) < (32'(wall0.hw) <<< 16) + rq &&
+                    32'(bz) < (wall0.tall ? 32'(WALL_TALL) : 32'(WALL_LOW))) begin
+                    blocked <= 1; blk_lim <= wy - BLOCK_BACK;
+                    nby = wy - rq; nvy = -(nvy >>> 2); nvx = nvx >>> 1; nsp = 0;
+                    ev_wall <= 1;
+                end
+                // power-up pickup
+                if (pk != 0 && !picked && y[BALL] < (32'(pk_y) <<< 20) && nby >= (32'(pk_y) <<< 20) &&
+                    absl(nbx - (32'(pk_x) <<< 17)) < PK_R) begin
+                    picked <= 1;
+                end
+                vy[BALL] <= nvy; vx[BALL] <= nvx; spin_q <= nsp; bz <= nz; bvz <= nvz;
                 x[BALL] <= nbx; y[BALL] <= nby;
                 if (!entry_valid && nby >= PIN_Y0) begin entry_valid <= 1; entry_x <= nbx; end
                 if (nby > DECK_END) ball_active <= 0;
+                if (blocked && nby < blk_lim) ball_active <= 0;
                 pi <= 0; st <= ST_P0;
             end
 
@@ -287,7 +350,7 @@ module bowling_physics
                     timer[pi] <= tmr;
                     if (timer[pi] <= 1) begin
                         ln = lfsr_next(lfsr); lfsr <= ln;
-                        if ({8'd0, ln[7:0]} < {8'd0, chance[pi]}) begin
+                        if ({8'd0, ln[7:0]} < {8'd0, chance[pi]} && !iron_lock) begin
                             pst[pi] <= TOPPLING; tilt[pi] <= 0; trate[pi] <= 12'(TILT_RATE0); ev_pin_fall <= 1;
                         end else pst[pi] <= STANDING;
                     end
@@ -317,7 +380,7 @@ module bowling_physics
                 if (!(caps(pst[pi]) && (x[pi] + 32'(vx[pi]) > WALL_X || x[pi] + 32'(vx[pi]) < -WALL_X))) begin
                     if (pi == 9) begin
                         pi <= 0;
-                        st <= (ball_active && !gutter) ? ST_BP : ST_PP;
+                        st <= ST_BP;
                         pj <= 1;
                     end else pi <= pi + 1'b1;
                 end
@@ -330,15 +393,16 @@ module bowling_physics
                 if (y[pi] > DECK_END) begin pst[pi] <= OFF; vx[pi] <= 0; vy[pi] <= 0; end
                 if (pi == 9) begin
                     pi <= 0;
-                    st <= (ball_active && !gutter) ? ST_BP : ST_PP;
+                    st <= ST_BP;
                     pj <= 1;
                 end else begin pi <= pi + 1'b1; st <= ST_P0; end
             end
 
             // ---------------------------------------------------------- pair loops
             ST_BP: begin
-                if (pi == 10) begin pi <= 0; pj <= 1; st <= ST_PP; end
-                else if (pst[pi] != OFF) begin
+                if (pi == 10 || !(ball_active && !gutter && 32'(bz) < PIN_TOP)) begin
+                    pi <= 0; pj <= 1; st <= ST_PP;
+                end else if (pst[pi] != OFF) begin
                     a_idx <= BALL; a_ball <= 1; b_idx <= pi; b_ball <= 0;
                     ret_pair <= ST_BP; pi <= pi + 1'b1; st <= Q0;
                 end else pi <= pi + 1'b1;
@@ -509,7 +573,7 @@ module bowling_physics
             K3: begin kux <= k_nx - 16'(mp >>> 14); st <= K4; end
             K4: begin kuy <= k_ny + 16'(mp >>> 14); st <= K5; end
             K5: begin
-                if (k_imp >= J_FALL) begin
+                if (k_imp >= J_FALL && !iron_lock) begin
                     pst[k_idx] <= TOPPLING; tilt[k_idx] <= 0;
                     trate[k_idx] <= 12'(TILT_RATE0) + 12'(k_imp >>> TILT_IMP_SHIFT);
                     ux[k_idx] <= kux; uy[k_idx] <= kuy;

@@ -14,8 +14,8 @@ Write-up with video and figures: <https://aryan47230.github.io/strike-urbana.htm
 | **Physics** | 60 ft lane, ball and 10 pins, pin-to-pin collisions, an oil pattern that shapes the hook. Fixed point, stepped at 240 Hz, and bit-exact with the Python golden model in `models/`. |
 | **Renderer** | Racing-the-beam pseudo-3D: every pixel is computed as the beam scans, with one divider per row and no frame buffer. |
 | **CPU opponent** | Easy, Medium and Hard. It runs headless physics dry runs to pick a line and adapts between frames. |
-| **Chaos mode** | 8 levels with goals, 3 lives, a power-up spinner (big ball, guardrails, heavy ball, super spin, score multipliers, slow-mo) and lane hazards (ice, reverse-oil slick, sand, boost arrows, crosswind) that change the physics. |
-| **Final build (rev11)** | +1.054 ns setup WNS · 88% LUT · 56.5 BRAM · 27 DSP on a Spartan-7 (`xc7s50`) |
+| **Chaos mode** | 7 levels scored on pins and strikes, 3 lives. Walls, a jump button, ice and wind; on the levels that need one, a floating power-up coin on the lane (guardrails, heavy ball, super spin, big ball). |
+| **Final build (rev12)** | +0.711 ns setup WNS · 91% LUT · 57.5 BRAM · 27 DSP on a Spartan-7 (`xc7s50`) |
 
 ## Repository map
 
@@ -28,7 +28,7 @@ Write-up with video and figures: <https://aryan47230.github.io/strike-urbana.htm
 | `swinglab/` | Browser tool that records and labels swings from the UART telemetry |
 | `assets/` | Sprite, palette and audio ROM images, plus the scripts that generate them |
 | `constraints/` | Pin constraints for the board, Nunchuk and audio |
-| `build_rev1.tcl` … `build_rev11.tcl` | Non-project Vivado builds, one per hardware revision |
+| `build_rev1.tcl` … `build_rev12.tcl` | Non-project Vivado builds, one per hardware revision |
 | `Strike-Urbana-rev*.bit` | The bitstream from each revision |
 | `docs/` | Design spec, audit, pinout, resource log and progress notes, written while the project was in progress |
 
@@ -38,7 +38,7 @@ Requires Vivado 2022.2 (part `xc7s50csga324-1`) and, for the regressions, Icarus
 
 ```powershell
 # Bitstream for the final revision
-vivado -mode batch -source build_rev11.tcl
+vivado -mode batch -source build_rev12.tcl
 
 # RTL regressions with Icarus Verilog
 .\sim\run_regressions.ps1 -SimulatorBin C:\path\to\iverilog\bin
@@ -47,7 +47,7 @@ vivado -mode batch -source build_rev11.tcl
 python models\physics_stats.py
 ```
 
-Controls and the board test checklist are in `rev8_controls.md`. Rev10 changes and the before/after resource table are in `rev10_notes.md`; rev11 (mode cards, Chaos mode) in `rev11_notes.md`.
+Controls and the board test checklist are in `rev8_controls.md`. Rev10 changes and the before/after resource table are in `rev10_notes.md`; rev11 (mode cards, Chaos mode) in `rev11_notes.md`; rev12 (Chaos levels rebuilt around tools) in `rev12_notes.md`.
 
 ## Provenance
 

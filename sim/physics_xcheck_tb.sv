@@ -17,8 +17,10 @@ module physics_xcheck_tb;
     always #5 clk = ~clk;
 
     bowling_physics dut (.clk, .rst, .start, .step, .x0, .angle, .speed, .spin_in(spin), .seed,
-        .standing_in, .oil_end, .big_ball(1'b0), .heavy(1'b0), .rails(1'b0), .spin_x2(1'b0),
-        .hz_ta(3'd0), .hz_tb(3'd0), .hz_a0(6'd0), .hz_a1(6'd0), .hz_b0(6'd0), .hz_b1(6'd0), .wind(3'sd0), .busy, .done, .ball_x, .ball_y, .ball_active, .gutter, .spin_q,
+        .standing_in, .oil_end, .tick(1'b0), .replay(1'b0), .jump(1'b0), .iron(1'b0), .narrow(1'b0),
+        .hz_ta(3'd0), .hz_tb(3'd0), .hz_a0(6'd0), .hz_a1(6'd0), .hz_b0(6'd0), .hz_b1(6'd0), .wind(3'sd0),
+        .wall0('0), .wall1('0), .ramp_y(6'd0), .ramp_x(6'sd0), .pk(3'd0), .pk_y(6'd0), .pk_x(6'sd0),
+        .ball_z(), .ball2_x(), .ball2_y(), .ball2_active(), .wall_x(), .picked(), .blocked(), .jumped(), .busy, .done, .ball_x, .ball_y, .ball_active, .gutter, .spin_q,
         .pin_x, .pin_y, .pin_state, .pin_tilt, .pin_ux, .pin_uy, .standing_mask, .entry_x,
         .entry_valid, .ev_ball_hit, .ev_pin_fall, .ev_wall);
 

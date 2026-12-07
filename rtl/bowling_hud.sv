@@ -34,12 +34,14 @@ module bowling_hud #(
     input  logic [9:0] standing,
     // chaos
     input  logic chaos,
-    input  logic [2:0] clevel, chaos_start,
+    input  logic [3:0] clevel, chaos_start,
     input  logic [1:0] lives,
     input  logic [3:0] cshot,
     input  logic [6:0] cprog, last_pts,
-    input  logic [2:0] pu,
-    input  logic [6:0] spin_t,
+    input  logic [2:0] pk,                       // this level's pickup (0 none)
+    input  logic picked,
+    input  logic [5:0] pk_t,                     // frames since the pickup was grabbed
+    input  logic jump_en, jumped,
     input  logic lend_ok, chaos_win,
     input  logic [1:0] stars,
     input  logic [1:0] goal_kind,
@@ -53,8 +55,8 @@ module bowling_hud #(
                            SWEEP = 6, OVER = 7, THINK = 8, LINTRO = 9, LEND = 10;
     // text ROM line numbers (assets/make_hud_assets.py)
     localparam logic [5:0] T_MENU = 1, T_NONUN = 2, T_SWING = 3, T_AIM = 4, T_THINK = 5, T_REPLAY = 6,
-                           T_OVER = 7, T_DROP = 8, T_LSTART = 9, T_LCONT = 10, T_SPIN = 11, T_LNAME = 12,
-                           T_HINT = 20, T_PU = 28, T_GOAL = 36, T_MODE = 40, T_MDESC = 44, T_CPU = 48,
+                           T_OVER = 7, T_DROP = 8, T_LSTART = 9, T_LCONT = 10, T_LNAME = 12,
+                           T_HINT = 22, T_PU = 32, T_GOAL = 38, T_MODE = 40, T_MDESC = 44, T_CPU = 48,
                            T_START = 51, T_TEN = 52, T_LNAMEC = 54;
 
     logic [7:0] glyph [0:539];
@@ -84,6 +86,9 @@ module bowling_hud #(
     function automatic logic [7:0] dig(input logic [3:0] d);
         return 8'("0") + {4'd0, d};
     endfunction
+    function automatic logic [15:0] lvl2(input logic [3:0] l);       // level number, two characters
+        return l >= 4'd9 ? "10" : {dig(l + 4'd1), " "};
+    endfunction
     function automatic logic [11:0] bcd7(input logic [6:0] v);       // hundreds, tens, ones
         logic [3:0] h, t; logic [6:0] r;
         h = v >= 100 ? 4'd1 : 4'd0;
@@ -96,29 +101,18 @@ module bowling_hud #(
     function automatic logic [8:0] goal_ch(input logic [5:0] col);
         logic [11:0] g;
         g = bcd7(goal);
-        case (goal_kind)
-            2'd0: case (col)
-                      6'd7: return {1'b1, g[7:4] != 0 ? dig(g[7:4]) : " "};
-                      6'd8: return {1'b1, dig(g[3:0])};
-                      6'd13: return {1'b1, dig(shots)};
-                      default: return 9'd0;
-                  endcase
-            2'd1: return col == 6'd7 ? {1'b1, dig(g[3:0])} : col == 6'd12 ? {1'b1, dig(shots)} : 9'd0;
-            2'd2: return col == 6'd13 ? {1'b1, dig(g[3:0])} : col == 6'd18 ? {1'b1, dig(shots)} : 9'd0;
-            default: return col == 6'd1 ? {1'b1, dig(g[3:0])} : 9'd0;
-        endcase
+        if (!goal_kind[0])
+            case (col)
+                6'd7: return {1'b1, g[7:4] != 0 ? dig(g[7:4]) : " "};
+                6'd8: return {1'b1, dig(g[3:0])};
+                6'd13: return {1'b1, dig(shots)};
+                default: return 9'd0;
+            endcase
+        else return col == 6'd7 ? {1'b1, dig(g[3:0])} : col == 6'd12 ? {1'b1, dig(shots)} : 9'd0;
     endfunction
 
-    // power-up shown by the spinner: cycles fast, slows, then lands on the real one
-    logic [2:0] shown_pu, cyc;
-    always_comb begin
-        logic [2:0] c;
-        c = spin_t < 7'd24 ? spin_t[3:1] : spin_t[4:2];
-        cyc = c == 3'd7 ? 3'd1 : c + 3'd1;
-        shown_pu = spin_t < 7'd40 && stage == SETUP ? cyc : pu;
-    end
-    wire spinner = chaos && stage == SETUP && spin_t < 7'd64;
     wire cpanel = chaos && stage != MENU;
+    wire pk_pop = chaos && picked && pk_t < 6'd60 && (stage == ROLL || stage == RESULT);
 
     // ------------------------------------------------------------ small grid
     wire [6:0] cx = 7'(draw_x >> 3);
@@ -194,12 +188,12 @@ module bowling_hud #(
             spanel = 1;
             if (ry == 0) begin
                 stint = 12'h235;
-                if (cx >= 1 && cx < 8) begin
-                    logic [55:0] lt;
-                    lt = {"LEVEL ", dig({1'b0, clevel} + 4'd1)};
-                    sch = lt[8*(7 - (cx - 1)) - 1 -: 8]; scol = 12'hFC3;
-                end else if (cx >= 9 && cx < 29) begin
-                    s_rom = 1; s_line = T_LNAME + 6'(clevel); s_col = 6'(cx - 7'd9); scol = 12'hFFF;
+                if (cx >= 1 && cx < 9) begin
+                    logic [63:0] lt;
+                    lt = {"LEVEL ", lvl2(clevel)};
+                    sch = lt[8*(8 - (cx - 1)) - 1 -: 8]; scol = 12'hFC3;
+                end else if (cx >= 10 && cx < 30) begin
+                    s_rom = 1; s_line = T_LNAME + 6'(clevel); s_col = 6'(cx - 7'd10); scol = 12'hFFF;
                 end
             end else if (ry == 1) begin
                 if (cx >= 1 && cx < 21) begin
@@ -212,7 +206,7 @@ module bowling_hud #(
                     logic [95:0] pt;
                     logic [11:0] b, l;
                     b = bcd7(cprog); l = bcd7(last_pts);
-                    pt = {goal_kind == 2'd0 ? "NOW " : goal_kind == 2'd3 ? "RUN " : "GOT ",
+                    pt = {goal_kind == 2'd0 ? "NOW " : "GOT ",
                           b[11:8] != 0 ? dig(b[11:8]) : " ", (b[11:4] != 0) ? dig(b[7:4]) : " ", dig(b[3:0]),
                           " ",
                           (stage == RESULT && goal_kind == 2'd0) ? {"+", l[7:4] != 0 ? dig(l[7:4]) : " ", dig(l[3:0])} : "   ",
@@ -226,9 +220,13 @@ module bowling_hud #(
                     scol = 12'hFFF;
                 end
             end else begin
-                if (cx >= 3 && cx < 16) begin
-                    s_rom = 1; s_line = T_PU + 6'(shown_pu); s_col = 6'(cx - 7'd3);
-                    scol = shown_pu == 0 ? 12'h99A : spinner && spin_t >= 7'd40 && spin_t[2] ? 12'hFFF : 12'hFD3;
+                if (pk != 0 && cx >= 4 && cx < 17) begin             // the level's power-up: grey until grabbed
+                    s_rom = 1; s_line = T_PU + 6'(pk); s_col = 6'(cx - 7'd4);
+                    scol = picked ? 12'hFD3 : 12'h99A;
+                end else if (jump_en && cx >= 22 && cx < 34) begin
+                    logic [95:0] jl;
+                    jl = jumped ? " JUMP USED  " : nunchuk_valid ? " C TO JUMP  " : "BTN1 TO JUMP";
+                    sch = jl[8*(12 - (cx - 22)) - 1 -: 8]; scol = jumped ? 12'h99A : 12'h8EF;
                 end else if (wind != 0 && cx >= 40 && cx < 48) begin
                     logic [63:0] wl;
                     logic [1:0] w;
@@ -254,7 +252,7 @@ module bowling_hud #(
             il = 0;
             case (stage)
                 MENU:   il = T_MENU;
-                SETUP:  il = cpu_turn ? 6'd0 : spinner && spin_t < 7'd48 ? T_SPIN : !nunchuk_valid ? T_NONUN :
+                SETUP:  il = cpu_turn ? 6'd0 : !nunchuk_valid ? T_NONUN :
                              sw_state != 0 ? T_SWING : T_AIM;
                 THINK:  il = T_THINK;
                 REPLAY: il = T_REPLAY;
@@ -264,8 +262,8 @@ module bowling_hud #(
                 LEND:   il = T_LCONT;
                 default: il = 0;
             endcase
-            // the centred prompts (level cards, spinner) use the middle 40 columns
-            if (il == T_LSTART || il == T_LCONT || il == T_SPIN) begin
+            // the centred prompts (level cards) use the middle 40 columns
+            if (il == T_LSTART || il == T_LCONT) begin
                 if (cx >= 20 && cx < 60) begin s_rom = 1; s_line = il; s_col = 6'(cx - 7'd20); end
             end else if (cx < 40) begin s_rom = 1; s_line = il; s_col = 6'(cx); end
             if (stage == ROLL || stage == RESULT) begin
@@ -296,12 +294,13 @@ module bowling_hud #(
     logic [7:0] btxt;
     logic [11:0] bcol;
     wire [8:0] gc_big = goal_ch(6'(bx - 6'd10));
+    wire [15:0] cs2 = lvl2(chaos_start);
     logic b_rom, use_line;
     logic [5:0] b_line, b_col, c0, bc;
     logic [159:0] line;
     always_comb begin
         line = "                    "; c0 = 10; btxt = " "; bcol = 12'hFFF; b_rom = 0; b_line = 0; use_line = 0;
-        if (spinner && stage != MENU) c0 = 13;
+        if (pk_pop) c0 = pk == 3'd1 ? 6'd16 : 6'd15;         // centre the 2x power-up name
         bc = bx - c0;
         if (stage == MENU) begin
             if (by == 4'd10) begin b_rom = 1; b_line = T_MODE + 6'(mode); end
@@ -309,7 +308,8 @@ module bowling_hud #(
                 b_rom = 1;
                 b_line = mode == 2'd2 ? T_CPU + 6'(cpu_level) : mode == 2'd3 ? T_START : T_TEN;
                 bcol = menu_row == 1 ? (anim[4] ? 12'h6FF : 12'hAFF) : 12'h99A;
-                if (mode == 2'd3 && bc == 6'd16) begin b_rom = 0; btxt = dig({1'b0, chaos_start} + 4'd1); end
+                if (mode == 2'd3 && bc == 6'd16) begin b_rom = 0; btxt = cs2[15:8]; end
+                if (mode == 2'd3 && bc == 6'd17) begin b_rom = 0; btxt = cs2[7:0]; end
             end
         end else if (stage == REPLAY && by == 4'd1 && anim[5]) begin
             line = "REPLAY              "; c0 = 1; bcol = 12'hF33; use_line = 1;
@@ -324,9 +324,8 @@ module bowling_hud #(
             bcol = lend_ok ? 12'hFD3 : 12'hBBC; use_line = 1;
             line = lend_ok ? (stars == 3 ? "      PERFECT!      " : stars == 2 ? "       GREAT!       " : "     LEVEL DONE     ") :
                    lives <= 1 ? "    OUT OF LIVES    " : {"    LIVES LEFT ", dig({2'b0, lives} - 4'd1), "    "};
-        end else if (spinner && by == 4'd6) begin
-            b_rom = 1; b_line = T_PU + 6'(shown_pu);
-            bcol = spin_t >= 7'd40 ? (spin_t[2] ? 12'hFFF : 12'hFD3) : 12'hDCF;
+        end else if (pk_pop && by == 4'd3) begin
+            b_rom = 1; b_line = T_PU + 6'(pk); bcol = pk_t[2] ? 12'hFFF : 12'hFD3;
         end
         b_col = bx - c0;
         if (use_line) btxt = ch20(line, 5'(bx - c0));
@@ -353,7 +352,8 @@ module bowling_hud #(
             4'd1: ql = "      STRIKE!       ";
             4'd6: ql = "      TURKEY!       ";
             4'd8: ql = "      DOUBLE!       ";
-            4'd11: ql = "     BULLSEYE!      ";
+            4'd12: begin ql = "      BLOCKED!      "; q_top = 12'hEEE; q_mid = 12'hBBC; q_bot = 12'h889;
+                        rib_tint = 12'h222; rib_rule = 12'h99A; end
             4'd2: begin ql = "       SPARE!       "; q_top = 12'hDFF; q_mid = 12'h8EF; q_bot = 12'h4BE;
                         rib_tint = 12'h135; rib_rule = 12'h6DF; end
             4'd10: begin ql = "      CLEARED!      "; q_top = 12'hDFF; q_mid = 12'h8EF; q_bot = 12'h4BE;
@@ -378,14 +378,12 @@ module bowling_hud #(
         else if (stage == OVER) begin
             ql = chaos && chaos_win ? "    CHAOS MASTER    " : "     GAME  OVER     "; qon = 1; rib = 1;
         end else if (stage == LINTRO) begin
-            ql = {"      LEVEL ", dig({1'b0, clevel} + 4'd1), "       "}; y0 = 10'd104; qon = anim > 8'd4;
+            ql = {"      LEVEL ", lvl2(clevel), "      "}; y0 = 10'd104; qon = anim > 8'd4;
         end else if (stage == LEND) begin
             ql = lend_ok ? "    LEVEL CLEAR     " : "     TRY  AGAIN     "; y0 = 10'd104; qon = 1;
             if (!lend_ok) begin q_top = 12'hEEE; q_mid = 12'hBBC; q_bot = 12'h889; end
         end else if (banner_on) begin
             qon = anim > 8'd8; rib = 1;
-        end else if (spinner) begin                         // power-up spinner ribbon
-            rib = 1; ra = {1'b0, spin_t}; rib_tint = 12'h315; rib_rule = 12'hC6F;
         end
         // ribbon: y 184..263, opens 40 px per frame each side
         hw = ra > 8'd8 || stage == OVER ? 10'd320 : 10'(ra) * 10'd40;
@@ -413,11 +411,8 @@ module bowling_hud #(
             ic_on = o - 10'(h) * 10'd20 < 16;
             ic_id = h < lives ? 4'd0 : 4'd1;
         end
-        if (cpanel && draw_y >= 32 && draw_y < 48 && draw_x >= 8 && draw_x < 24 && shown_pu != 0) begin
-            ic_on = 1; ic_id = 4'(shown_pu) + 4'd1; ic_x = 4'(draw_x - 10'd8);
-        end
-        if (spinner && draw_y >= 192 && draw_y < 224 && draw_x >= 168 && draw_x < 200 && shown_pu != 0) begin
-            ic_on = 1; ic_id = 4'(shown_pu) + 4'd1; ic_y = 4'((draw_y - 10'd192) >> 1); ic_x = 4'((draw_x - 10'd168) >> 1);
+        if (cpanel && draw_y >= 32 && draw_y < 48 && draw_x >= 8 && draw_x < 24 && pk != 0) begin
+            ic_on = 1; ic_id = 4'(pk) + 4'd1; ic_x = 4'(draw_x - 10'd8);
         end
         if (stage == LEND && lend_ok && draw_y >= 196 && draw_y < 228) begin  // stars pop in one by one
             for (int k = 0; k < 3; k++) begin

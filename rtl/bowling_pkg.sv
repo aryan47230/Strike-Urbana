@@ -96,8 +96,11 @@ package bowling_pkg;
     localparam int CPU_AIM_SPORT  = -1;
     localparam int MPH_Q16    = 4806;     // one mph in Q16 in/substep
     localparam int POCKET_X   = 196608;   // 3 in, Hard adapts its line toward this entry
-    // ---------------------------------------------------------------- chaos mode (rev11)
-    // Hazard zones are in 16 in units of ball y (0 = foul line, 45 = head pin).
+    // ---------------------------------------------------------------- chaos mode (rev12)
+    // 7 levels. Ramps, the second wall slot, moving walls, sand, the second hazard zone and the
+    // split ball were cut to fit the FPGA: their fields stay in the level record but are always 0.
+    // Zones, walls, ramps and pickups sit at y in 16 in units (0 = foul line, 45 = head pin);
+    // their x is in 2 in units (signed), half-widths in inches.
     localparam int HZ_NONE = 0;
     localparam int HZ_ICE = 1;               // no hook, speeds the ball up
     localparam int HZ_SLICK = 2;             // reverse oil: the hook pulls the other way
@@ -108,53 +111,81 @@ package bowling_pkg;
     localparam int DRAG_BOOST = -8000;
     localparam int HOOK_SLICK = -120;
     localparam int VY_CAP = 140000;          // 29 mph: ice and boost never run away
-    localparam int BALL_R_BIG = 6528;        // 12.75 in ball (Q10 radius 6.375 in)
+    localparam int WIND_SHIFT = 2;           // wind field x4 Q16 in per substep^2
+    // ball flight (jump with C, ramps)
+    localparam int GRAV = 439;               // Q16 in per substep^2 (1 g at 240 Hz)
+    localparam int JUMP_VZ = 32180;          // 18 in apex: clears a low wall
+    localparam int RAMP_VZ = 47980;          // 40 in apex: clears a tall wall
+    localparam int WALL_LOW = 655360;        // 10 in
+    localparam int WALL_TALL = 1835008;      // 28 in
+    localparam int PIN_TOP = 983040;         // 15 in: a ball higher than this flies over pins
+    localparam int RAMP_HW = 524288;         // 8 in ramp half-width
+    localparam int RAMP_TOP = 524288;        // 8 in lip at the end of the ramp
+    localparam int RAMP_LEN = 3145728;       // 48 in long
+    localparam int BLOCK_BACK = 2359296;     // 36 in: a blocked ball is gone after rolling back this far
+    localparam int PK_R = 655360;            // 10 in pickup reach
+    localparam int NARROW_HALF = 655360;     // 10 in: Gutter Alley lane half-width
+    localparam int GUTTER_XN = 983040;       // 15 in: ball centre in a narrow-lane gutter
+    // power-up pickups
+    localparam int PK_NONE = 0;
+    localparam int PK_BIG = 1;
+    localparam int PK_RAILS = 2;
+    localparam int PK_HEAVY = 3;
+    localparam int PK_SPIN = 4;
+    localparam int PK_SPLIT = 5;
+    localparam int BALL_R_BIG = 8192;        // 16 in ball (Q10 radius 8 in): reaches both pins of a baby split
     localparam int RAIL_X = 1081344;         // 16.5 in: ball centre limit with guardrails
-    localparam int RAIL_X_BIG = 974848;      // 14.875 in for the big ball
+    localparam int RAIL_X_BIG = 835584;      // 12.75 in for the big ball
+    localparam int RAIL_XN = 376832;         // 5.75 in on the narrow lane
     localparam int K_HEAVY_BALL = 420;       // heavy ball: pins fly harder
     localparam int K_HEAVY_BACK = 30;        // and the ball barely deflects
-    // power-ups
-    localparam int PU_NONE = 0;
-    localparam int PU_BIG = 1;
-    localparam int PU_RAILS = 2;
-    localparam int PU_HEAVY = 3;
-    localparam int PU_SPIN = 4;
-    localparam int PU_X2 = 5;
-    localparam int PU_X3 = 6;
-    localparam int PU_SLOW = 7;
     // goal kinds
-    localparam int G_SCORE = 0;              // points (pins + 10 per strike) x multiplier
+    localparam int G_SCORE = 0;              // points: pins + 10 per strike
     localparam int G_CLEAR = 1;              // clear the split rack
-    localparam int G_TARGET = 2;             // knock down the gold pin
-    localparam int G_STREAK = 3;             // strikes in a row
     typedef struct packed {
-        logic [1:0] kind;
-        logic [6:0] goal;
+        logic [5:0] y; logic signed [5:0] x; logic [4:0] hw; logic tall, move;
+    } chaos_wall_t;
+    typedef struct packed {
+        logic kind;                          // G_SCORE / G_CLEAR
+        logic [4:0] goal;
         logic [3:0] shots;
+        logic rack;                          // G_CLEAR racks: 0 wide splits, 1 baby splits
         logic [2:0] ta; logic [5:0] a0, a1;  // hazard zone A: type, first and end unit
         logic [2:0] tb; logic [5:0] b0, b1;  // hazard zone B
-        logic signed [2:0] wind;             // Q16 in per substep^2, + = toward the right
-        logic [7:0] pool;                    // power-ups the spinner may land on (bit 0 = none)
+        logic signed [2:0] wind;             // + = toward the right
+        logic jump, iron, narrow;            // C jumps / pins only fall to the heavy ball / 2 ft lane
+        chaos_wall_t w0, w1;
+        logic [5:0] ry; logic signed [5:0] rx;   // ramp: end unit (0 = none), centre
+        logic [2:0] pk; logic [5:0] py; logic signed [5:0] px;   // pickup kind and place
     } chaos_lvl_t;
-    function automatic chaos_lvl_t chaos_level(input logic [2:0] n);
-        case (n)                       // kind      goal  shots  zone A           zone B           wind   pool
-            3'd0: return '{2'(G_SCORE),  7'd30, 4'd3, 3'(HZ_NONE),  6'd0,  6'd0,  3'(HZ_NONE),  6'd0,  6'd0,  3'sd0,  8'b00100111}; // WARM UP
-            3'd1: return '{2'(G_SCORE),  7'd40, 4'd3, 3'(HZ_ICE),   6'd12, 6'd30, 3'(HZ_NONE),  6'd0,  6'd0,  3'sd0,  8'b00111101}; // ICE RINK
-            3'd2: return '{2'(G_SCORE),  7'd40, 4'd3, 3'(HZ_SLICK), 6'd26, 6'd38, 3'(HZ_NONE),  6'd0,  6'd0,  3'sd0,  8'b00111011}; // SLICK TRICK
-            3'd3: return '{2'(G_CLEAR),  7'd2,  4'd4, 3'(HZ_NONE),  6'd0,  6'd0,  3'(HZ_NONE),  6'd0,  6'd0,  3'sd0,  8'b00001111}; // SPLIT CITY
-            3'd4: return '{2'(G_SCORE),  7'd45, 4'd3, 3'(HZ_SAND),  6'd18, 6'd28, 3'(HZ_NONE),  6'd0,  6'd0,  3'sd2,  8'b11101001}; // SANDSTORM
-            3'd5: return '{2'(G_TARGET), 7'd3,  4'd5, 3'(HZ_NONE),  6'd0,  6'd0,  3'(HZ_NONE),  6'd0,  6'd0, -3'sd1,  8'b10000111}; // BULLSEYE
-            3'd6: return '{2'(G_SCORE),  7'd50, 4'd3, 3'(HZ_BOOST), 6'd5,  6'd8,  3'(HZ_SLICK),  6'd30, 6'd40, -3'sd1,  8'b11111111}; // TURBO LANE
-            default: return '{2'(G_STREAK), 7'd3, 4'd8, 3'(HZ_ICE), 6'd10, 6'd22, 3'(HZ_NONE),  6'd0,  6'd0,  3'sd0,  8'b00001011}; // STRIKE STREAK
+    localparam int N_LEVELS = 7;
+    localparam chaos_wall_t NOWALL = '{6'd0, 6'sd0, 5'd0, 1'b0, 1'b0};
+    function automatic chaos_lvl_t chaos_level(input logic [3:0] n);
+        //                kind goal  shots rack  zone A                zone B                  wind  jump iron narrow  walls                                                   ramp          pickup
+        case (n)
+            4'd0: return '{1'b0, 5'd15, 4'd3, 1'b0, 3'(HZ_NONE), 6'd0, 6'd0, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd0, 1'b0, 1'b0, 1'b0, NOWALL, NOWALL, 6'd0, 6'sd0, 3'(PK_NONE), 6'd0, 6'sd0};   // FIRST ROLL
+            4'd1: return '{1'b0, 5'd18, 4'd3, 1'b0, 3'(HZ_ICE), 6'd12, 6'd30, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd0, 1'b0, 1'b0, 1'b0, NOWALL, NOWALL, 6'd0, 6'sd0, 3'(PK_NONE), 6'd0, 6'sd0};   // ICE RINK
+            4'd2: return '{1'b0, 5'd18, 4'd3, 1'b0, 3'(HZ_NONE), 6'd0, 6'd0, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd0, 1'b1, 1'b0, 1'b0,
+                           '{6'd20, 6'sd0, 5'd24, 1'b0, 1'b0}, NOWALL, 6'd0, 6'sd0, 3'(PK_NONE), 6'd0, 6'sd0};                                                                   // HOP OVER
+            4'd3: return '{1'b0, 5'd18, 4'd3, 1'b0, 3'(HZ_NONE), 6'd0, 6'd0, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd2, 1'b0, 1'b0, 1'b1, NOWALL, NOWALL, 6'd0, 6'sd0, 3'(PK_RAILS), 6'd3, 6'sd0};  // GUTTER ALLEY
+            4'd4: return '{1'b0, 5'd15, 4'd3, 1'b0, 3'(HZ_NONE), 6'd0, 6'd0, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd0, 1'b0, 1'b1, 1'b0, NOWALL, NOWALL, 6'd0, 6'sd0, 3'(PK_HEAVY), 6'd8, 6'sd4};  // IRON PINS
+            4'd5: return '{1'b0, 5'd20, 4'd3, 1'b0, 3'(HZ_ICE), 6'd30, 6'd38, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd0, 1'b0, 1'b0, 1'b0,
+                           '{6'd38, 6'sd0, 5'd10, 1'b0, 1'b0}, NOWALL, 6'd0, 6'sd0, 3'(PK_SPIN), 6'd6, -6'sd6};                                                                 // HOOK AROUND
+            default: return '{1'b1, 5'd3, 4'd4, 1'b1, 3'(HZ_NONE), 6'd0, 6'd0, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd0, 1'b0, 1'b0, 1'b0, NOWALL, NOWALL, 6'd0, 6'sd0, 3'(PK_BIG), 6'd8, 6'sd0};     // TWIN PINS
         endcase
     endfunction
-    // split racks for G_CLEAR, by shot: 2-7, 3-10, 5-10, 6-7-10 (bit i = pin i+1)
-    function automatic logic [9:0] chaos_split(input logic [1:0] s);
-        case (s)
-            2'd0: return 10'b0001000010;
-            2'd1: return 10'b1000000100;
-            2'd2: return 10'b1000010000;
-            default: return 10'b1001100000;
+    // split racks for G_CLEAR, by shot (bit i = pin i+1)
+    //   rack 1 (Twin Pins): 2-3, 4-5, 5-6, 8-9 (rack 0, wide splits, is unused since Split City was cut)
+    function automatic logic [9:0] chaos_split(input logic rk, input logic [1:0] s);
+        case ({rk, s})
+            3'd0: return 10'b1001000000;
+            3'd1: return 10'b0000101000;
+            3'd2: return 10'b1000001000;
+            3'd3: return 10'b0001100000;
+            3'd4: return 10'b0000000110;
+            3'd5: return 10'b0000011000;
+            3'd6: return 10'b0000110000;
+            default: return 10'b0110000000;
         endcase
     endfunction
 endpackage

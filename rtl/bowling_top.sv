@@ -11,7 +11,9 @@
 //-------------------------------------------------------------------------
 
 
-module bowling_top(
+module bowling_top
+    import bowling_pkg::*;
+(
     input logic Clk,
     input logic reset_rtl_0,
     input logic [2:0] bowl_button,
@@ -52,7 +54,7 @@ module bowling_top(
     logic [3:0] red, green, blue;
     logic reset_ah;
     
-    wire mb_uart_txd, telemetry_txd;
+    wire mb_uart_txd;
     wire board_clk;
     IBUF board_clk_buffer (.I(Clk), .O(board_clk));
     assign reset_ah = reset_rtl_0;
@@ -182,8 +184,14 @@ module bowling_top(
     logic [2:0] pin_state [0:9];
     logic [11:0] pin_tilt [0:9];
     logic signed [15:0] pin_ux [0:9], pin_uy [0:9];
-    // chaos modifiers (rev11)
-    logic ph_big, ph_heavy, ph_rails, ph_spin2;
+    // chaos level features (rev12)
+    logic ph_replay, ph_jump, ph_iron, ph_narrow, ph_picked, ph_blocked, ph_jumped, ph_ball2_active;
+    chaos_wall_t ph_wall0, ph_wall1;
+    logic [5:0] ph_ramp_y, ph_pk_y;
+    logic signed [5:0] ph_ramp_x, ph_pk_x;
+    logic [2:0] ph_pk;
+    logic signed [23:0] ph_ball_z;
+    logic signed [31:0] ph_ball2_x, ph_ball2_y, ph_wall_x [0:1];
     logic [2:0] hz_ta, hz_tb;
     logic [5:0] hz_a0, hz_a1, hz_b0, hz_b1;
     logic signed [2:0] ph_wind;
@@ -191,9 +199,12 @@ module bowling_top(
         .clk(pix_clk), .rst(game_reset_pipe[1]), .start(ph_start), .step(ph_step),
         .x0(ph_x0), .angle(ph_angle), .speed(ph_speed), .spin_in(ph_spin), .seed(ph_seed),
         .standing_in(ph_standing), .oil_end(ph_oil),
-        .big_ball(ph_big), .heavy(ph_heavy), .rails(ph_rails), .spin_x2(ph_spin2),
+        .tick(game_ce), .replay(ph_replay), .jump(ph_jump), .iron(ph_iron), .narrow(ph_narrow),
         .hz_ta(hz_ta), .hz_tb(hz_tb), .hz_a0(hz_a0), .hz_a1(hz_a1), .hz_b0(hz_b0), .hz_b1(hz_b1), .wind(ph_wind),
-        .busy(ph_busy), .done(ph_done),
+        .wall0(ph_wall0), .wall1(ph_wall1), .ramp_y(ph_ramp_y), .ramp_x(ph_ramp_x),
+        .pk(ph_pk), .pk_y(ph_pk_y), .pk_x(ph_pk_x),
+        .busy(ph_busy), .done(ph_done), .ball_z(ph_ball_z), .ball2_x(ph_ball2_x), .ball2_y(ph_ball2_y),
+        .ball2_active(ph_ball2_active), .wall_x(ph_wall_x), .picked(ph_picked), .blocked(ph_blocked), .jumped(ph_jumped),
         .ball_x(ph_ball_x), .ball_y(ph_ball_y), .ball_active(ph_ball_active), .gutter(ph_gutter),
         .spin_q(ph_spin_q), .pin_x(pin_x), .pin_y(pin_y), .pin_state(pin_state), .pin_tilt(pin_tilt),
         .pin_ux(pin_ux), .pin_uy(pin_uy), .standing_mask(ph_mask), .entry_x(ph_entry_x),
@@ -207,11 +218,12 @@ module bowling_top(
     logic [15:0] cam_h;
     logic signed [6:0] aim;
     logic [1:0] mode, cpu_level, menu_row, ball_no, last_quality, result_cue;
-    logic card_dir, chaos, lend_ok, chaos_win;
-    logic [2:0] clevel, chaos_start, pu;
+    logic card_dir, chaos, lend_ok, chaos_win, jump_en;
+    logic [3:0] clevel, chaos_start;
+    logic [5:0] pk_t;
     logic [1:0] lives, stars, goal_kind;
-    logic [3:0] cshot, target_pin, shots;
-    logic [6:0] cprog, last_pts, spin_t, goal;
+    logic [3:0] cshot, shots;
+    logic [6:0] cprog, last_pts, goal;
     logic [7:0] last_mph10, anim;
     logic signed [7:0] last_spin;
     logic [9:0] rack;
@@ -227,7 +239,10 @@ module bowling_top(
         .sw_quality(sw_quality), .sw_state(sw_state),
         .ph_start(ph_start), .ph_step(ph_step), .ph_x0(ph_x0), .ph_angle(ph_angle), .ph_speed(ph_speed),
         .ph_spin(ph_spin), .ph_seed(ph_seed), .ph_standing(ph_standing), .ph_oil(ph_oil),
-        .ph_big(ph_big), .ph_heavy(ph_heavy), .ph_rails(ph_rails), .ph_spin2(ph_spin2),
+        .ph_replay(ph_replay), .ph_jump(ph_jump), .ph_iron(ph_iron), .ph_narrow(ph_narrow),
+        .ph_wall0(ph_wall0), .ph_wall1(ph_wall1), .ph_ramp_y(ph_ramp_y), .ph_ramp_x(ph_ramp_x),
+        .ph_pk(ph_pk), .ph_pk_y(ph_pk_y), .ph_pk_x(ph_pk_x),
+        .ph_picked(ph_picked), .ph_blocked(ph_blocked), .ph_jumped(ph_jumped),
         .hz_ta(hz_ta), .hz_tb(hz_tb), .hz_a0(hz_a0), .hz_a1(hz_a1), .hz_b0(hz_b0), .hz_b1(hz_b1), .ph_wind(ph_wind),
         .ph_busy(ph_busy), .ph_done(ph_done), .ph_mask(ph_mask), .ph_ball_active(ph_ball_active),
         .ph_gutter(ph_gutter), .ph_ball_y(ph_ball_y), .ph_entry_x(ph_entry_x),
@@ -235,7 +250,7 @@ module bowling_top(
         .stage(stage), .display_hold(display_hold), .cam_y(cam_y), .cam_h(cam_h), .bowler_x(bowler_x),
         .aim(aim), .mode(mode), .cpu_level(cpu_level), .menu_row(menu_row), .card_dir(card_dir),
         .chaos(chaos), .clevel(clevel), .chaos_start(chaos_start), .lives(lives), .cshot(cshot),
-        .target_pin(target_pin), .cprog(cprog), .last_pts(last_pts), .pu(pu), .spin_t(spin_t),
+        .cprog(cprog), .last_pts(last_pts), .jump_en(jump_en), .pk_t(pk_t),
         .lend_ok(lend_ok), .chaos_win(chaos_win), .stars(stars), .goal_kind(goal_kind), .goal(goal), .shots(shots),
         .player(player), .cpu_turn(cpu_turn), .frame(frame), .ball_no(ball_no), .banner(banner),
         .last_mph10(last_mph10), .last_spin(last_spin), .last_quality(last_quality),
@@ -243,21 +258,8 @@ module bowling_top(
         .tot_ok(tot_ok), .total(total), .rolling_audio(rolling_audio), .result_cue(result_cue)
     );
 
-    (* ASYNC_REG="TRUE" *) logic [1:0] telemetry_switch;
-    always_ff @(posedge pix_clk) begin
-        if (game_reset_pipe[1]) telemetry_switch<=0;
-        else telemetry_switch<={telemetry_switch[0],accel_debug};
-    end
-    assign uart_rtl_0_txd=telemetry_switch[1] ? telemetry_txd : mb_uart_txd;
-    // SW0 ON: accepted Nunchuk samples for SwingLab, approximately 200 Hz.
-    // status: stage, swing state, link, Z, live power, live roll, |a|/4.
-    nunchuk_uart_logger #(.CLK_HZ(25_200_000), .BAUD(115_200)) telemetry (
-        .clk(pix_clk), .rst(game_reset_pipe[1]), .sample_valid(sample_tick),
-        .ax(accel_x), .ay(accel_y), .az(accel_z), .jx(joy_x), .jy(joy_y),
-        .c_btn(c_down), .z_btn(z_down),
-        .status({stage, sw_state, nunchuk_valid, z_down, power_live, roll_live, mag_live[9:2], 2'b00}),
-        .packet_errors(packet_errors), .uart_txd(telemetry_txd)
-    );
+    // rev12: the SwingLab telemetry logger (SW0) is removed to free LUTs; the UART is MicroBlaze only
+    assign uart_rtl_0_txd = mb_uart_txd;
     assign spkl = audio_pwm;
     assign spkr = audio_pwm;
     bowling_audio audio (
@@ -286,7 +288,8 @@ module bowling_top(
         .tot_bcd(tot_bcd), .tot_ok(tot_ok), .sw_state(sw_state), .power_live(power_live),
         .roll_live(roll_live), .nunchuk_valid(nunchuk_valid), .standing(standing_view),
         .chaos(chaos), .clevel(clevel), .chaos_start(chaos_start), .lives(lives), .cshot(cshot),
-        .cprog(cprog), .last_pts(last_pts), .pu(pu), .spin_t(spin_t), .lend_ok(lend_ok), .chaos_win(chaos_win),
+        .cprog(cprog), .last_pts(last_pts), .pk(ph_pk), .picked(ph_picked), .pk_t(pk_t), .jump_en(jump_en),
+        .jumped(ph_jumped), .lend_ok(lend_ok), .chaos_win(chaos_win),
         .stars(stars), .goal_kind(goal_kind), .goal(goal), .shots(shots), .wind(ph_wind),
         .hud_mode(hud_mode), .hud_rgb(hud_rgb)
     );
@@ -297,7 +300,9 @@ module bowling_top(
         .pin_tilt(pin_tilt), .pin_ux(pin_ux), .pin_uy(pin_uy), .stage(stage), .cam_y(cam_y), .cam_h(cam_h),
         .bowler_x(bowler_x), .aim(aim), .oil_end(ph_oil), .aim_show(stage == 4'd1 && !cpu_turn),
         .ball_color(ball_color), .sw_state(sw_state), .anim(anim),
-        .chaos(chaos), .big(ph_big), .rails(ph_rails), .pu(pu), .target_pin(target_pin),
+        .chaos(chaos), .narrow(ph_narrow), .iron(ph_iron), .ball_z(ph_ball_z), .ball2_x(ph_ball2_x), .ball2_y(ph_ball2_y),
+        .ball2_active(ph_ball2_active), .picked(ph_picked), .pk(ph_pk), .pk_y(ph_pk_y), .pk_x(ph_pk_x),
+        .wall0(ph_wall0), .wall1(ph_wall1), .wall_x(ph_wall_x), .ramp_y(ph_ramp_y), .ramp_x(ph_ramp_x),
         .hz_ta(hz_ta), .hz_tb(hz_tb), .hz_a0(hz_a0), .hz_a1(hz_a1), .hz_b0(hz_b0), .hz_b1(hz_b1),
         .standing_view(standing_view),
         .hud_mode(hud_mode), .hud_rgb(hud_rgb), .red(red), .green(green), .blue(blue)

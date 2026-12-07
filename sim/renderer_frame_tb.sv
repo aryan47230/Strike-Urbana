@@ -1,8 +1,8 @@
 // AI-assisted. Renders frames from bowling_renderer + bowling_hud and writes PPM images:
 //   frame_setup.ppm  : setup camera, full rack, held ball, aim line, scoreboard
 //   frame_pins.ppm   : low pin camera, ball near the pocket, some pins toppling/lying
-//   rev11: chaos frames (hazards, rails, big ball, gold pin, spinner, level cards), the four
-//   thumb_*.ppm screenshots for the menu cards (assets/make_mode_cards.py), the card menu
+//   rev12: chaos frames (walls, ramp, flying ball, pickup coin, split ball, narrow lane, level
+//   cards), the four thumb_*.ppm screenshots for the menu cards (assets/make_mode_cards.py), the menu
 module renderer_frame_tb;
     import bowling_pkg::*;
     logic clk = 0, rst = 1;
@@ -32,11 +32,16 @@ module renderer_frame_tb;
     logic [3:0] red, green, blue;
     logic [1:0] swv = 0;
     logic [1:0] mode = 2'd2, lives = 2'd3, stars = 2'd0, gk = 2'd0;
-    logic chaos = 0, big = 0, rails = 0, lend_ok = 0;
-    logic [2:0] pu = 0, lvl = 0, ta = 0, tb = 0;
-    logic [3:0] tgt = 4'd15, cshot = 0, shots = 4'd3;
-    logic [5:0] a0 = 0, a1 = 0, b0 = 0, b1 = 0;
-    logic [6:0] cprog = 0, spin_t = 7'd127, goal = 7'd30;
+    logic chaos = 0, lend_ok = 0, narrow = 0, iron = 0, picked = 0, b2act = 0, jump_en = 0, jumped = 0;
+    logic [2:0] pk = 0, ta = 0, tb = 0;
+    logic [3:0] lvl = 0, cshot = 0, shots = 4'd3;
+    logic [5:0] a0 = 0, a1 = 0, b0 = 0, b1 = 0, pky = 0, ry = 0, pk_t = 6'd63;
+    logic signed [5:0] pkx = 0, rx = 0;
+    logic signed [23:0] bz = 0;
+    logic signed [31:0] b2x = 0, b2y = 0, wx [0:1];
+    chaos_wall_t w0 = '0, w1 = '0;
+    chaos_lvl_t lv;
+    logic [6:0] cprog = 0, goal = 7'd30;
     logic [7:0] anim = 8'd20;
     logic signed [2:0] wind = 0;
     logic [1:0] ball_color = 0;
@@ -48,14 +53,17 @@ module renderer_frame_tb;
         .last_mph10(8'd172), .last_spin(8'sd45), .last_quality(2'd0), .pins_this_ball(4'd7), .anim,
         .marks, .tot_bcd, .tot_ok, .sw_state(2'd1), .power_live(6'd40), .roll_live(8'sd30),
         .nunchuk_valid(1'b1), .standing(standing_view),
-        .chaos, .clevel(lvl), .chaos_start(3'd2), .lives, .cshot, .cprog, .last_pts(7'd20), .pu, .spin_t,
+        .chaos, .clevel(lvl), .chaos_start(4'd9), .lives, .cshot, .cprog, .last_pts(7'd20), .pk, .picked, .pk_t,
+        .jump_en, .jumped,
         .lend_ok, .chaos_win(1'b0), .stars, .goal_kind(gk), .goal, .shots, .wind,
         .hud_mode, .hud_rgb);
     bowling_renderer dut (.clk, .rst, .draw_x(dx), .draw_y(dy), .frame_ce, .hold(1'b0),
         .ball_x, .ball_y, .ball_active, .gutter(1'b0), .spin_q(16'sd11520), .pin_x, .pin_y, .pin_state,
         .pin_tilt, .pin_ux, .pin_uy, .stage, .cam_y, .cam_h, .bowler_x, .aim(7'sd6),
         .oil_end(32'(OIL_END_HOUSE)), .aim_show(stage == 1), .ball_color, .sw_state(swv),
-        .anim(8'd0), .chaos, .big, .rails, .pu, .target_pin(tgt), .hz_ta(ta), .hz_tb(tb), .hz_a0(a0), .hz_a1(a1),
+        .anim(8'd0), .chaos, .narrow, .iron, .ball_z(bz), .ball2_x(b2x), .ball2_y(b2y), .ball2_active(b2act), .picked,
+        .pk, .pk_y(pky), .pk_x(pkx), .wall0(w0), .wall1(w1), .wall_x(wx), .ramp_y(ry), .ramp_x(rx),
+        .hz_ta(ta), .hz_tb(tb), .hz_a0(a0), .hz_a1(a1),
         .hz_b0(b0), .hz_b1(b1), .standing_view, .hud_mode, .hud_rgb, .red, .green, .blue);
 
     // pixel x appears LAT = 5 clocks after draw_x == x
@@ -65,6 +73,13 @@ module renderer_frame_tb;
         for (int i = 1; i < 5; i++) begin px_d[i] <= px_d[i-1]; py_d[i] <= py_d[i-1]; end
     end
 
+    task automatic set_level(input int n);
+        lv = chaos_level(4'(n)); lvl = 4'(n);
+        ta = lv.ta; a0 = lv.a0; a1 = lv.a1; tb = lv.tb; b0 = lv.b0; b1 = lv.b1; wind = lv.wind;
+        gk = {1'b0, lv.kind}; goal = {2'b0, lv.goal}; shots = lv.shots; narrow = lv.narrow; iron = lv.iron; jump_en = lv.jump;
+        w0 = lv.w0; w1 = lv.w1; wx[0] = 32'(lv.w0.x) <<< 17; wx[1] = 32'(lv.w1.x) <<< 17;
+        ry = lv.ry; rx = lv.rx; pk = lv.pk; pky = lv.py; pkx = lv.px; picked = 0; b2act = 0; bz = 0; jumped = 0;
+    endtask
     task automatic dump(input string name);
         integer fd;
         // wait for the start of a frame, then one complete frame
@@ -132,32 +147,41 @@ module renderer_frame_tb;
         end
         stage = 1; bnr = 0; cam_y = -32'sd12582912; cam_h = 16'd15360; bowler_x = 0; ball_x = 0; ball_y = 0;
         mode = 0; wait (dy == 481); wait (dy == 520); dump("thumb_practice.ppm");
-        // ---------------- chaos: TURBO LANE, rails, big glowing ball rolling over the boost arrows
-        bowler_x = 0; ball_color = 3;
-        chaos = 1; mode = 3; lvl = 6; gk = 0; goal = 50; shots = 3; cshot = 1; cprog = 20; wind = -1;
-        ta = 3'd4; a0 = 6'd5; a1 = 6'd8; tb = 3'd2; b0 = 6'd30; b1 = 6'd40;
-        pu = 3'd1; big = 1; rails = 1; spin_t = 7'd127;
-        stage = 2; cam_y = -32'sd7864320; cam_h = 16'd15360; ball_x = -32'sd262144; ball_y = 32'sd2621440;
+        // ---------------- chaos: HOP OVER, ball in the air over the low wall (menu card)
+        bowler_x = 0; ball_color = 3; chaos = 1; mode = 3;
+        set_level(2); cshot = 1; cprog = 7; cam_h = 16'd15360;
+        stage = 2; bz = 24'sd1048576; jumped = 1; ball_x = 0; ball_y = 32'sd20447232; cam_y = 32'sd11010048;
         wait (dy == 481); wait (dy == 520); dump("thumb_chaos.ppm");
-        // slick and pins further down
-        pu = 3'd2; big = 0; cam_y = 32'sd18874368; ball_y = 32'sd26214400; ball_x = 32'sd393216;
-        wait (dy == 481); wait (dy == 520); dump("frame_chaos_slick.ppm");
-        // ice rink, spinner landing on GUARDRAILS at the setup camera
-        lvl = 1; ta = 3'd1; a0 = 6'd12; a1 = 6'd30; tb = 0; wind = 0; gk = 0; goal = 40; cshot = 0; cprog = 0;
-        stage = 1; cam_y = -32'sd12582912; ball_y = 0; ball_x = 0; spin_t = 7'd44; pu = 3'd2; rails = 1;
-        wait (dy == 481); wait (dy == 520); dump("frame_chaos_spinner.ppm");
-        // sand + wind, mid lane
-        lvl = 4; ta = 3'd3; a0 = 6'd18; a1 = 6'd28; wind = 2; pu = 3'd5; rails = 0; spin_t = 7'd127;
-        stage = 2; cam_y = 32'sd9437184; ball_y = 32'sd18874368; ball_x = 32'sd131072;
-        wait (dy == 481); wait (dy == 520); dump("frame_chaos_sand.ppm");
-        // bullseye: gold pin, pin camera
-        lvl = 5; ta = 0; wind = -1; gk = 2; goal = 3; shots = 5; cshot = 2; cprog = 1; tgt = 4'd8; pu = 0;
-        stage = 1; cam_y = PIN_Y0 - 32'sd13107200; cam_h = 16'd10240;
-        wait (dy == 481); wait (dy == 520); dump("frame_chaos_target.ppm");
+        // HOP OVER: rolling toward the low wall, jump ready
+        set_level(2); cshot = 0; cprog = 0; bz = 0;
+        cam_y = 32'sd6291456; ball_x = 0; ball_y = 32'sd15728640;
+        wait (dy == 481); wait (dy == 520); dump("frame_chaos_hop.ppm");
+        // ... and in the air over it
+        bz = 24'sd1048576; jumped = 1; ball_y = 32'sd20447232; cam_y = 32'sd11010048;
+        wait (dy == 481); wait (dy == 520); dump("frame_chaos_jump.ppm");
+        // GUTTER ALLEY: narrow lane, the guardrail coin floating ahead (setup camera)
+        set_level(3); stage = 1; cam_y = -32'sd12582912; ball_x = 0; ball_y = 0;
+        wait (dy == 481); wait (dy == 520); dump("frame_chaos_alley.ppm");
+        // ... grabbed: lit rails, glowing ball, power-up pop
+        picked = 1; pk_t = 6'd10; stage = 2; cam_y = 32'sd3145728; ball_y = 32'sd12582912; ball_x = -32'sd262144;
+        wait (dy == 481); wait (dy == 520); dump("frame_chaos_rails.ppm");
+        pk_t = 6'd63;
+        // TWIN PINS: big-ball coin ahead of the 2-3 split
+        set_level(6); stage = 1; picked = 0; cam_y = -32'sd12582912; ball_x = 0; ball_y = 0;
+        for (int i = 0; i < 10; i++) pin_state[i] = i == 1 || i == 2 ? 3'd0 : 3'd4;
+        wait (dy == 481); wait (dy == 520); dump("frame_chaos_twin.ppm");
+        for (int i = 0; i < 10; i++) pin_state[i] = 0;
+        // HOOK AROUND: spin coin and the wall guarding the head pin (pin view)
+        set_level(5); stage = 1; cam_y = PIN_Y0 - 32'sd23592960; cam_h = 16'd12288; ball_x = 0; ball_y = 0;
+        wait (dy == 481); wait (dy == 520); dump("frame_chaos_hook.ppm");
+        // IRON PINS: the heavy-ball coin spinning above the lane, ball rolling toward it
+        set_level(4); stage = 2; cam_y = -32'sd3145728; cam_h = 16'd15360; ball_x = -32'sd524288; ball_y = 32'sd2621440;
+        wait (dy == 481); wait (dy == 520); dump("frame_chaos_coin.ppm");
+        wait (dy == 481); wait (dy == 520); wait (dy == 481); wait (dy == 520); dump("frame_chaos_coin2.ppm");
         // level cards
-        tgt = 15; cam_y = -32'sd12582912; cam_h = 16'd15360; lvl = 2; gk = 0; goal = 40; shots = 3; wind = 0;
-        stage = 9; anim = 8'd60; lives = 2; wait (dy == 481); wait (dy == 520); dump("frame_level_intro.ppm");
-        stage = 10; lend_ok = 1; stars = 2; anim = 8'd90; cshot = 2; cprog = 44;
+        set_level(2); stage = 9; anim = 8'd60; lives = 2;
+        wait (dy == 481); wait (dy == 520); dump("frame_level_intro.ppm");
+        set_level(6); stage = 10; lend_ok = 1; stars = 2; anim = 8'd90; cshot = 2; cprog = 24;
         wait (dy == 481); wait (dy == 520); dump("frame_level_clear.ppm");
         // ---------------- menu: mode cards
         chaos = 0; mode = 3; stage = 0; anim = 8'd60; lives = 3;
