@@ -145,7 +145,7 @@ class Swing:
         if C["ROLL_SIGN"] < 0:
             ang = -ang
         m = abs(ang)
-        sc = 0 if m <= C["ROLL_DEAD"] else min(127, ((m - C["ROLL_DEAD"]) * 169) >> 5)
+        sc = 0 if m <= C["ROLL_DEAD"] else min(127, ((m - C["ROLL_DEAD"]) * C["ROLL_SCALE"]) >> 5)
         spin = (-sc if ang < 0 else sc) + self.bias
         spin = max(-127, min(127, spin)) if self.win else self.bias
         return ("throw", s, spin, pull, quality, power_of(s), roll_rel, self.roll_fwd, self.peak, self.sat)

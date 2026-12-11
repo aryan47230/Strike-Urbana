@@ -1,34 +1,4 @@
-// AI-assisted Strike-Urbana v2 pseudo-3D renderer (rewrite). Cite per course policy.
-//
-// Racing-the-beam perspective renderer, no frame buffer; two bitmap textures in block RAM:
-//  * Camera: pinhole at (0, cam_y, cam_h) looking down the lane, focal length F = 1024 px,
-//    horizon row HZ (lens shift so the long lane fills the screen).
-//    A floor point at depth D appears on row HZ + F*h/D, so each row has one depth.
-//  * Floor/back wall: per row (computed during the previous line with one divider and
-//    one multiplier) the depth, world Y and the board step dU. Per pixel one accumulator
-//    U (boards, Q16) gives the board, the gutter, the caps and the adjacent lanes
-//    (lanes repeat every 64 boards). Texture mapping (rev10): the lane and approach wood
-//    sample a 64 x 256 grain bitmap (assets/wood_texture.mem) at (U, row world Y), which is
-//    perspective-correct by construction; far rows fall back to flat colour to avoid aliasing.
-//    Rows past the pin deck become the pit and the
-//    masking unit, a vertical plane behind the pins.
-//  * Objects: the 60 Hz physics snapshot is projected once per frame (during vblank):
-//    10 pins as affine "lathe profile" units (tilted and lying pins included), the ball
-//    as a shaded sphere with a highlight. Rev13 omits separate shadows and finger
-//    holes to leave logic capacity for the CPU search and audio. Objects are depth-ranked and drawn nearest-first.
-//  * Bowler (rev10): a translucent, shaded humanoid seen from behind (original 8-pose, 16-level
-//    texture in block RAM, assets/bowler_sprite.mem, texture-mapped onto a perspective billboard). It is a billboard at the bowler's world position, projected
-//    with the same camera, so it scales with the setup, aim and pin-zoom views and leaves the
-//    screen naturally once the camera passes it. Drawn last as a see-through ghost.
-//  * Chaos mode (rev11/12): hazard zones painted on the lane rows they cover (frosted ice with
-//    sparkles), lit guardrails,
-//    a 16 in big ball, a pulsing rim on a powered-up ball, a purple / teal masking-unit palette.
-//    rev12: a striped wall (a projected screen rectangle, depth-ranked with the pins and ball),
-//    the power-up pickup as a floating coin that spins about its vertical axis (an ellipse whose
-//    width follows |cos|, face tinted per tool), the narrow lane, and the ball's flight height.
-//    The ramp, second wall and split ball were cut to fit the FPGA (their ports are unused).
-// Latency: LAT = 5 clocks from draw_x/draw_y to red/green/blue. hud_* must arrive four
-// clocks after their draw_x (bowling_hud does this).
+// AI-assisted Strike-Urbana v2 renderer, rewritten by the team with AI assistance. Cite per course policy.
 module bowling_renderer
     import bowling_pkg::*;
 #(
@@ -36,9 +6,9 @@ module bowling_renderer
 ) (
     input  logic clk, rst,
     input  logic [9:0] draw_x, draw_y,
-    input  logic frame_ce,                       // draw_x == 0 && draw_y == 480
-    input  logic hold,                           // keep the last snapshot (CPU dry runs)
-    // physics (live, latched at frame_ce)
+    input  logic frame_ce,
+    input  logic hold,
+
     input  logic signed [31:0] ball_x, ball_y,
     input  logic ball_active, gutter,
     input  logic signed [15:0] spin_q,
@@ -48,10 +18,10 @@ module bowling_renderer
     input  logic [11:0] pin_tilt [0:9],
     input  logic signed [15:0] pin_ux [0:9],
     input  logic signed [15:0] pin_uy [0:9],
-    // game / camera
+
     input  logic [3:0] stage,
-    input  logic signed [31:0] cam_y,            // Q16 in
-    input  logic [15:0] cam_h,                   // Q8 in
+    input  logic signed [31:0] cam_y,
+    input  logic [15:0] cam_h,
     input  logic signed [31:0] bowler_x,
     input  logic signed [6:0]  aim,
     input  logic signed [31:0] oil_end,
@@ -59,7 +29,7 @@ module bowling_renderer
     input  logic [1:0] ball_color,
     input  logic [1:0] sw_state,
     input  logic [7:0] anim,
-    // chaos (rev11)
+
     input  logic chaos, narrow, iron,
     input  logic signed [23:0] ball_z,
     input  logic signed [31:0] ball2_x, ball2_y,
@@ -74,8 +44,8 @@ module bowling_renderer
     input  logic [2:0] hz_ta, hz_tb,
     input  logic [5:0] hz_a0, hz_a1, hz_b0, hz_b1,
     output logic [9:0] standing_view,
-    // HUD overlay, aligned (see above)
-    input  logic [1:0]  hud_mode,                // 0 none, 1 opaque, 2 dark panel, 3 half-tinted panel
+
+    input  logic [1:0]  hud_mode,
     input  logic [11:0] hud_rgb,
     output logic [3:0] red, green, blue
 );
@@ -83,16 +53,15 @@ module bowling_renderer
     localparam logic [3:0] MENU = 0, SETUP = 1, ROLL = 2, RESULT = 3, REPLAY = 4, DROP = 5,
                            SWEEP = 6, OVER = 7, THINK = 8;
     localparam logic signed [31:0] HZ16   = 32'(HZ * 16);
-    localparam logic signed [31:0] CX16   = 32'sd5120;          // 320 px, Q4
+    localparam logic signed [31:0] CX16   = 32'sd5120;
     localparam logic signed [31:0] IN1    = 32'sd65536;
-    localparam logic signed [31:0] D_MIN  = 32'sd786432;        // 12 in
-    localparam logic signed [31:0] BACK_Y = 32'(DECK_END) + 32'sd1966080;   // pit back, 30 in past the deck
-    localparam logic signed [31:0] U_MID  = 32'sd2064384;       // 31.5 boards: lane centre
+    localparam logic signed [31:0] D_MIN  = 32'sd786432;
+    localparam logic signed [31:0] BACK_Y = 32'(DECK_END) + 32'sd1966080;
+    localparam logic signed [31:0] U_MID  = 32'sd2064384;
     localparam logic signed [31:0] KEY_MAX = 32'sh7FFF_FFFF;
     localparam logic signed [31:0] ONE24  = 32'sd16777216;
     localparam logic [2:0] PS_STANDING = 0, PS_WOBBLE = 1, PS_OFF = 4;
 
-    // lathe profile of an original pin: half width in 1/16 in, quarter-inch steps
     localparam logic [5:0] PROF [0:63] = '{16, 19, 22, 24, 25, 26, 28, 30, 32, 33, 34, 34, 35, 35, 36, 37,
         38, 38, 38, 38, 37, 37, 36, 35, 35, 34, 34, 33, 32, 30, 28, 26, 24, 23, 23, 22, 20, 18, 16, 15,
         15, 15, 15, 15, 15, 16, 18, 19, 19, 20, 20, 20, 20, 20, 19, 17, 16, 15, 10, 6, 0, 0, 0, 0};
@@ -110,7 +79,6 @@ module bowling_renderer
 
     wire [9:0] ny = draw_y == 10'd524 ? 10'd0 : draw_y + 1'b1;
 
-    // ================================================================ snapshot
     logic signed [31:0] s_bx, s_by, s_camy, s_h16, s_bowler, s_oil;
     logic s_bact, s_gut, s_aimshow;
     logic signed [7:0] s_spin;
@@ -128,14 +96,14 @@ module bowling_renderer
     wire s_big = s_picked && s_pk == 3'(PK_BIG);
     wire s_rails = s_picked && s_pk == 3'(PK_RAILS);
     wire s_pwr = s_picked && s_pk != 3'(PK_SPLIT);
-    wire s_steel = s_chaos && s_iron && !(s_picked && s_pk == 3'(PK_HEAVY));   // iron pins until the heavy ball
+    wire s_steel = s_chaos && s_iron && !(s_picked && s_pk == 3'(PK_HEAVY));
     logic [5:0] s_a0, s_a1, s_b0, s_b1;
     logic signed [31:0] s_px [0:9], s_py [0:9];
     logic [2:0]  s_ps [0:9];
     logic [11:0] s_pt [0:9];
     logic signed [15:0] s_ux [0:9], s_uy [0:9];
     logic [7:0] fcnt;
-    logic [13:0] phase;                 // ball roll angle, Q8 of 64 steps per turn
+    logic [13:0] phase;
     logic signed [31:0] last_by;
     logic setup_go;
 
@@ -167,20 +135,39 @@ module bowling_renderer
                 dy = ball_y - last_by;
                 last_by <= ball_y;
                 if (ball_active && dy > 0 && dy < 32'sd2621440)
-                    phase <= phase + 14'((dy >>> 7) + (dy >>> 10) + (dy >>> 11));   // 614/65536 = 1/107
+                    phase <= phase + 14'((dy >>> 7) + (dy >>> 10) + (dy >>> 11));
             end
         end
     end
     always_comb for (int i = 0; i < 10; i++) standing_view[i] = s_ps[i] == PS_STANDING || s_ps[i] == PS_WOBBLE;
 
-    // ================================================================ per-frame setup (vblank)
-    // unit parameters
-    // ellipses: 0 ball, 1 highlight, 2-4 holes, 5 ball shadow, 6-15 pin shadows, 16 split ball, 17 pickup coin
-    logic [9:0] e_x0 [0:2], e_x1 [0:2], e_y0 [0:2], e_y1 [0:2];
-    logic signed [31:0] e_u0sq [0:2], e_ds0 [0:2], e_dds [0:2], e_v0sq [0:2], e_dv0 [0:2], e_ddv [0:2];
-    logic [9:0] q_x0 [0:9], q_x1 [0:9], q_y0 [0:9], q_y1 [0:9];
-    logic signed [31:0] q_t0 [0:9], q_d0 [0:9], q_mtx [0:9], q_mty [0:9], q_mdx [0:9], q_mdy [0:9];
-    // depth keys: 0-9 pins, 10 ball, 11-12 walls, 13 split ball, 14 pickup
+    typedef struct packed {
+        logic [9:0] e_x0;
+        logic [9:0] e_x1;
+        logic [9:0] e_y0;
+        logic [9:0] e_y1;
+        logic signed [31:0] e_u0sq;
+        logic signed [31:0] e_ds0;
+        logic signed [31:0] e_dds;
+        logic signed [31:0] e_v0sq;
+        logic signed [31:0] e_dv0;
+        logic signed [31:0] e_ddv;
+    } ellipse_setup_t;
+    ellipse_setup_t ellipses [0:2];
+    typedef struct packed {
+        logic [9:0] q_x0;
+        logic [9:0] q_x1;
+        logic [9:0] q_y0;
+        logic [9:0] q_y1;
+        logic signed [31:0] q_t0;
+        logic signed [31:0] q_d0;
+        logic signed [31:0] q_mtx;
+        logic signed [31:0] q_mty;
+        logic signed [31:0] q_mdx;
+        logic signed [31:0] q_mdy;
+    } pin_setup_t;
+    pin_setup_t pin_shapes [0:9];
+
     logic signed [31:0] key [0:13];
     logic [3:0] rank [0:13];
     logic [1:0] ofog [0:13];
@@ -197,7 +184,6 @@ module bowling_renderer
     } fst_t;
     fst_t fst, dv_ret, sw_ret, pj_ret, el_ret;
 
-    // shared arithmetic
     logic signed [43:0] div_n;
     logic [31:0] div_d;
     logic div_go, div_done;
@@ -211,20 +197,19 @@ module bowling_renderer
     logic signed [17:0] mb;
     wire signed [42:0] mp = ma * mb;
 
-    // projection subroutine
     logic signed [31:0] pj_x, pj_y, pj_z, pj_d, pj_sx, pj_sy;
     logic pj_ok;
-    // ellipse subroutine
+
     logic signed [31:0] el_cx, el_cy, el_rx, el_ry, el_du, el_dv, el_u0, el_v0;
     logic signed [42:0] el_t;
     logic [9:0] el_x0, el_x1, el_y0, el_y1;
     logic [1:0] el_idx;
     logic el_en;
-    // ball
+
     logic signed [31:0] b_wx, b_wy, b_wz, b_cx, b_cy, b_r;
     logic [2:0] bk;
     logic b_vis;
-    // pins
+
     logic [3:0] pi;
     logic signed [31:0] p_x, p_y, p_zb, p_ls, p_zh, p_dxh, p_dyh, p_db, p_bsx, p_bsy, p_hsx, p_hsy;
     logic signed [31:0] p_ax, p_ay, p_g, p_e, p_q, p_w, p_mtx, p_mty, p_mdx, p_mdy;
@@ -233,22 +218,22 @@ module bowling_renderer
     logic signed [42:0] p_acc;
     logic [15:0] p_s, p_c;
     logic [9:0] p_x0, p_x1, p_y0, p_y1;
-    // rank
+
     logic [3:0] ri, rj, rcnt;
-    // bowler ghost
+
     logic [9:0] g_x0, g_x1, g_y0, g_y1, g_bx0, g_by0;
     logic signed [31:0] g_t0, g_d0, g_step, g_sx, g_sy, g_h, g_ox, g_oy;
     logic [2:0] g_pose, g_pose_n;
     logic g_vis;
     logic signed [31:0] g_wy;
-    // walls, pickup coin, ramp
-    logic wk;                                            // rev16: wall being projected (both slots live)
+
+    logic wk;
     logic [9:0] w_x0 [0:1], w_x1 [0:1], w_y0 [0:1], w_y1 [0:1];
     logic [2:0] w_sh [0:1];
     logic signed [31:0] w_sx, w_sy, w_hw;
     logic signed [31:0] u_r;
     logic signed [15:0] u_cos;
-    logic x_coin;                                        // object 13 is the pickup coin (else the split ball)
+    logic x_coin;
 
     function automatic logic signed [31:0] sat20(input logic signed [43:0] v);
         return v > 44'sd1048575 ? 32'sd1048575 : v < -44'sd1048575 ? -32'sd1048575 : 32'(v);
@@ -260,25 +245,24 @@ module bowling_renderer
         return v < 0 ? 10'd0 : v > $signed({22'd0, hi}) ? hi : 10'(v);
     endfunction
     function automatic logic [1:0] fog_of(input logic signed [31:0] d);
-        return d < 32'sd19660800 ? 2'd0 : d < 32'sd31457280 ? 2'd1 : d < 32'sd45875200 ? 2'd2 : 2'd3;
+        return 2'(d >= 32'sd19660800) + 2'(d >= 32'sd31457280) + 2'(d >= 32'sd45875200);
     endfunction
 
-    // held / rolling ball position in the world
     always_comb begin
         logic signed [31:0] fall;
         b_vis = 0; b_wx = 0; b_wy = 0; b_wz = 32'sd278528;
         fall = 32'($unsigned(s_anim) * $unsigned(s_anim)) * 32'sd22938;
         if (s_stage == SETUP || s_stage == THINK || s_stage == MENU || s_stage == DROP) begin
             b_vis = 1;
-            b_wx = s_bowler + 32'sd262144;                          // right hand, 4 in
-            b_wy = s_sw == 2 ? -32'sd1310720 : -32'sd2621440;       // forward swing carries it 20 in
+            b_wx = s_bowler + 32'sd262144;
+            b_wy = s_sw == 2 ? -32'sd1310720 : -32'sd2621440;
             b_wz = s_sw == 2 ? 32'sd786432 : s_sw == 1 ? 32'sd1572864 : 32'sd1966080;
             if (s_stage == DROP)
                 b_wz = 32'sd1966080 - fall < 32'sd278528 ? 32'sd278528 : 32'sd1966080 - fall;
         end else if ((s_stage == ROLL || s_stage == REPLAY || s_stage == RESULT) && s_bact) begin
             b_vis = 1;
             b_wx = s_bx; b_wy = s_by;
-            b_wz = (s_gut ? 32'sd163840 : s_big ? 32'(BALL_RQ_BIG) : 32'sd278528) + 32'(s_bz);   // 1.75 in lower in the gutter
+            b_wz = (s_gut ? 32'sd163840 : s_big ? 32'(BALL_RQ_BIG) : 32'sd278528) + 32'(s_bz);
         end
     end
 
@@ -292,18 +276,17 @@ module bowling_renderer
             else if(pose_age!=63) pose_age<=pose_age+1'b1;
         end
     end
-    // bowler body: pose and world y follow the swing (inches Q16, foul line = 0)
+
     always_comb begin
-        g_vis = 1; g_pose_n = 0; g_wy = -32'sd3145728;                 // stance 48 in behind the line
+        g_vis = 1; g_pose_n = 0; g_wy = -32'sd3145728;
         if (s_stage == SETUP || s_stage == THINK || s_stage == DROP) begin
             g_pose_n = s_sw == 2 ? 3'd4 : s_sw == 1 ? (pose_age<6 ? 3'd1:pose_age<12 ? 3'd2:3'd3):3'd0;
             g_wy = s_sw == 2 ? -32'sd1966080 : s_sw == 1 ? -32'sd3014656 : -32'sd3145728;
         end else if (s_stage == ROLL || s_stage == RESULT) begin
-            g_pose_n = s_anim<6 ? 3'd5:s_anim<24 ? 3'd6:3'd7; g_wy = -32'sd917504;                         // slid to 14 in behind the line
+            g_pose_n = s_anim<6 ? 3'd5:s_anim<24 ? 3'd6:3'd7; g_wy = -32'sd917504;
         end else g_vis = 0;
     end
 
-    // multiplier operand select
     always_comb begin
         ma = 0; mb = 0;
         case (fst)
@@ -315,8 +298,8 @@ module bowling_renderer
             F_EL8:  begin ma = 25'(el_v0); mb = 18'(el_v0); end
             F_EL9:  begin ma = 25'(el_v0); mb = 18'(el_dv); end
             F_EL10: begin ma = 25'(el_dv); mb = 18'(el_dv); end
-            F_P1:   begin ma = 25'sd157286; mb = 18'(p_s); end          // 2.4 in: a lying pin rests on its belly
-            F_P2:   begin ma = 25'sd983040; mb = 18'(p_s); end          // 15 in pin
+            F_P1:   begin ma = 25'sd157286; mb = 18'(p_s); end
+            F_P2:   begin ma = 25'sd983040; mb = 18'(p_s); end
             F_P3:   begin ma = 25'sd983040; mb = 18'(p_c); end
             F_P4:   begin ma = 25'(p_ls); mb = 18'(s_ux[pi]); end
             F_P5:   begin ma = 25'(p_ls); mb = 18'(s_uy[pi]); end
@@ -341,8 +324,8 @@ module bowling_renderer
         div_go <= 0; sq_go <= 0;
         if (rst) begin
             fst <= F_IDLE;
-            for (int i = 0; i < 3; i++) begin e_x0[i] <= 10'd1023; e_y0[i] <= 10'd1023; e_x1[i] <= 0; e_y1[i] <= 0; end
-            for (int i = 0; i < 10; i++) begin q_x0[i] <= 10'd1023; q_y0[i] <= 10'd1023; q_x1[i] <= 0; q_y1[i] <= 0; end
+            for (int i = 0; i < 3; i++) begin ellipses[i].e_x0 <= 10'd1023; ellipses[i].e_y0 <= 10'd1023; ellipses[i].e_x1 <= 0; ellipses[i].e_y1 <= 0; end
+            for (int i = 0; i < 10; i++) begin pin_shapes[i].q_x0 <= 10'd1023; pin_shapes[i].q_y0 <= 10'd1023; pin_shapes[i].q_x1 <= 0; pin_shapes[i].q_y1 <= 0; end
             for (int i = 0; i <= 13; i++) begin rank[i] <= 4'(i); key[i] <= KEY_MAX; ofog[i] <= 0; end
             for (int k = 0; k < 2; k++) begin w_x0[k] <= 10'd1023; w_y0[k] <= 10'd1023; w_x1[k] <= 0; w_y1[k] <= 0; end
             x_coin <= 0;
@@ -353,24 +336,30 @@ module bowling_renderer
             F_DW:   if (div_done) fst <= dv_ret;
             F_SW:   if (sq_done) fst <= sw_ret;
 
-            // ------------------------------------------------ project (pj_x, pj_y, pj_z) -> screen Q4
-            F_PJ0: begin
-                pj_d <= pj_y - s_camy;
-                if (pj_y - s_camy < D_MIN) begin pj_ok <= 0; fst <= pj_ret; end
-                else begin
-                    pj_ok <= 1;
-                    div_n <= 44'(pj_x) <<< 14; div_d <= 32'(pj_y - s_camy); div_go <= 1;
-                    dv_ret <= F_PJ1; fst <= F_DW;
+            F_PJ0, F_PJ1, F_PJ2: begin
+                logic signed [31:0] depth;
+                logic signed [43:0] source_coordinate, screen_origin;
+                depth = pj_y - s_camy;
+                source_coordinate = fst == F_PJ0 ? 44'(pj_x) : 44'(s_h16 - pj_z);
+                screen_origin = fst == F_PJ1 ? 44'(CX16) : 44'(HZ16);
+                if (fst == F_PJ0) pj_d <= depth;
+                if (fst == F_PJ1) pj_sx <= sat20(screen_origin + div_q);
+                if (fst == F_PJ2) pj_sy <= sat20(screen_origin + div_q);
+
+                if (fst == F_PJ2) fst <= pj_ret;
+                else if (fst == F_PJ0 && depth < D_MIN) begin
+                    pj_ok <= 0;
+                    fst <= pj_ret;
+                end else begin
+                    if (fst == F_PJ0) pj_ok <= 1;
+                    div_n <= source_coordinate <<< 14;
+                    div_d <= fst == F_PJ0 ? 32'(depth) : 32'(pj_d);
+                    div_go <= 1;
+                    dv_ret <= fst == F_PJ0 ? F_PJ1 : F_PJ2;
+                    fst <= F_DW;
                 end
             end
-            F_PJ1: begin
-                pj_sx <= sat20(44'(CX16) + div_q);
-                div_n <= 44'(s_h16 - pj_z) <<< 14; div_d <= 32'(pj_d); div_go <= 1;
-                dv_ret <= F_PJ2; fst <= F_DW;
-            end
-            F_PJ2: begin pj_sy <= sat20(44'(HZ16) + div_q); fst <= pj_ret; end
 
-            // ------------------------------------------------ ellipse unit parameters
             F_EL0: begin
                 logic signed [31:0] rx, ry, xa, xb, ya, yb;
                 rx = el_rx < 16 ? 32'sd16 : el_rx > 16368 ? 32'sd16368 : el_rx;
@@ -379,7 +368,7 @@ module bowling_renderer
                 ya = (el_cy - ry) >>> 4; yb = (el_cy + ry + 15) >>> 4;
                 el_rx <= rx; el_ry <= ry;
                 if (!el_en || xb < 0 || xa > 639 || yb < 0 || ya > 479) begin
-                    e_x0[el_idx] <= 10'd1023; e_y0[el_idx] <= 10'd1023; e_x1[el_idx] <= 0; e_y1[el_idx] <= 0;
+                    ellipses[el_idx].e_x0 <= 10'd1023; ellipses[el_idx].e_y0 <= 10'd1023; ellipses[el_idx].e_x1 <= 0; ellipses[el_idx].e_y1 <= 0;
                     fst <= el_ret;
                 end else begin
                     el_x0 <= clampx(xa, 10'd639); el_x1 <= clampx(xb, 10'd639);
@@ -394,23 +383,34 @@ module bowling_renderer
             F_EL2: begin el_dv <= 32'(div_q); fst <= F_EL3; end
             F_EL3: begin el_u0 <= 32'(mp >>> 4); fst <= F_EL4; end
             F_EL4: begin el_v0 <= 32'(mp >>> 4); fst <= F_EL5; end
-            F_EL5: begin e_u0sq[el_idx] <= 32'(mp >>> 8); fst <= F_EL6; end
-            F_EL6: begin el_t <= mp; fst <= F_EL7; end
-            F_EL7: begin
-                e_ds0[el_idx] <= 32'(((el_t <<< 1) + mp) >>> 8);
-                e_dds[el_idx] <= 32'((mp <<< 1) >>> 8);
-                fst <= F_EL8;
+            F_EL5, F_EL8: begin
+                if (fst == F_EL5) ellipses[el_idx].e_u0sq <= 32'(mp >>> 8);
+                else ellipses[el_idx].e_v0sq <= 32'(mp >>> 8);
+                fst <= fst == F_EL5 ? F_EL6 : F_EL9;
             end
-            F_EL8: begin e_v0sq[el_idx] <= 32'(mp >>> 8); fst <= F_EL9; end
-            F_EL9: begin el_t <= mp; fst <= F_EL10; end
-            F_EL10: begin
-                e_dv0[el_idx] <= 32'(((el_t <<< 1) + mp) >>> 8);
-                e_ddv[el_idx] <= 32'((mp <<< 1) >>> 8);
-                e_x0[el_idx] <= el_x0; e_x1[el_idx] <= el_x1; e_y0[el_idx] <= el_y0; e_y1[el_idx] <= el_y1;
-                fst <= el_ret;
+            F_EL6, F_EL9: begin
+                el_t <= mp;
+                fst <= fst == F_EL6 ? F_EL7 : F_EL10;
+            end
+            F_EL7, F_EL10: begin
+                logic signed [31:0] first_difference, second_difference;
+                first_difference = 32'(((el_t <<< 1) + mp) >>> 8);
+                second_difference = 32'((mp <<< 1) >>> 8);
+                if (fst == F_EL7) begin
+                    ellipses[el_idx].e_ds0 <= first_difference;
+                    ellipses[el_idx].e_dds <= second_difference;
+                    fst <= F_EL8;
+                end else begin
+                    ellipses[el_idx].e_dv0 <= first_difference;
+                    ellipses[el_idx].e_ddv <= second_difference;
+                    ellipses[el_idx].e_x0 <= el_x0;
+                    ellipses[el_idx].e_x1 <= el_x1;
+                    ellipses[el_idx].e_y0 <= el_y0;
+                    ellipses[el_idx].e_y1 <= el_y1;
+                    fst <= el_ret;
+                end
             end
 
-            // ------------------------------------------------ ball: body and highlight
             F_B0: begin
                 if (!b_vis) begin bk <= 0; key[10] <= KEY_MAX; fst <= F_BOFF; end
                 else begin pj_x <= b_wx; pj_y <= b_wy; pj_z <= b_wz; pj_ret <= F_B1; fst <= F_PJ0; end
@@ -439,7 +439,7 @@ module bowling_renderer
                 el_rx <= b_r >>> 1; el_ry <= b_r >>> 1; el_idx <= 1; el_en <= 1;
                 el_ret <= F_PSTART; fst <= F_EL0;
             end
-            // ------------------------------------------------ pins
+
             F_PSTART: begin pi <= 0; fst <= F_P0; end
             F_P0: begin
                 if (pi == 4'd10) begin fst <= F_W0; wk <= 1'b0; end
@@ -450,7 +450,7 @@ module bowling_renderer
                     if (s_ps[pi] == PS_WOBBLE) tv = 12'(fcnt[3] ? 4'd15 - fcnt[3:0] : fcnt[3:0]) * 12'd10;
                     p_s <= TSIN[tv[9:4]]; p_c <= TSIN[6'd63 - tv[9:4]];
                     if (s_ps[pi] == PS_OFF) begin
-                        q_x0[pi] <= 10'd1023; q_y0[pi] <= 10'd1023; q_x1[pi] <= 0; q_y1[pi] <= 0;
+                        pin_shapes[pi].q_x0 <= 10'd1023; pin_shapes[pi].q_y0 <= 10'd1023; pin_shapes[pi].q_x1 <= 0; pin_shapes[pi].q_y1 <= 0;
                         key[pi] <= KEY_MAX;
                         fst <= F_PNEXT;
                     end else fst <= F_P1;
@@ -466,7 +466,7 @@ module bowling_renderer
             end
             F_P6: begin
                 if (!pj_ok) begin
-                    q_x0[pi] <= 10'd1023; q_y0[pi] <= 10'd1023; q_x1[pi] <= 0; q_y1[pi] <= 0; key[pi] <= KEY_MAX;
+                    pin_shapes[pi].q_x0 <= 10'd1023; pin_shapes[pi].q_y0 <= 10'd1023; pin_shapes[pi].q_x1 <= 0; pin_shapes[pi].q_y1 <= 0; key[pi] <= KEY_MAX;
                     fst <= F_PNEXT;
                 end else begin
                     p_db <= pj_d; p_bsx <= pj_sx; p_bsy <= pj_sy;
@@ -475,7 +475,7 @@ module bowling_renderer
             end
             F_P7: begin
                 if (!pj_ok) begin
-                    q_x0[pi] <= 10'd1023; q_y0[pi] <= 10'd1023; q_x1[pi] <= 0; q_y1[pi] <= 0; key[pi] <= KEY_MAX;
+                    pin_shapes[pi].q_x0 <= 10'd1023; pin_shapes[pi].q_y0 <= 10'd1023; pin_shapes[pi].q_x1 <= 0; pin_shapes[pi].q_y1 <= 0; key[pi] <= KEY_MAX;
                     fst <= F_PNEXT;
                 end else begin
                     p_hsx <= pj_sx; p_hsy <= pj_sy;
@@ -521,7 +521,7 @@ module bowling_renderer
                 ly = (p_bsy < p_hsy ? p_bsy : p_hsy) - p_w; hy = (p_bsy < p_hsy ? p_hsy : p_bsy) + p_w;
                 xa = lx >>> 4; xb = (hx + 15) >>> 4; ya = ly >>> 4; yb = (hy + 15) >>> 4;
                 if (xb < 0 || xa > 639 || yb < 0 || ya > 479) begin
-                    q_x0[pi] <= 10'd1023; q_y0[pi] <= 10'd1023; q_x1[pi] <= 0; q_y1[pi] <= 0; key[pi] <= KEY_MAX;
+                    pin_shapes[pi].q_x0 <= 10'd1023; pin_shapes[pi].q_y0 <= 10'd1023; pin_shapes[pi].q_x1 <= 0; pin_shapes[pi].q_y1 <= 0; key[pi] <= KEY_MAX;
                     fst <= F_PNEXT;
                 end else begin
                     p_x0 <= clampx(xa, 10'd639); p_x1 <= clampx(xb, 10'd639);
@@ -530,18 +530,17 @@ module bowling_renderer
                 end
             end
             F_P17: begin p_acc <= mp; fst <= F_P18; end
-            F_P18: begin q_t0[pi] <= 32'((p_acc + mp) >>> 4); fst <= F_P19; end
+            F_P18: begin pin_shapes[pi].q_t0 <= 32'((p_acc + mp) >>> 4); fst <= F_P19; end
             F_P19: begin p_acc <= mp; fst <= F_P20; end
             F_P20: begin
-                q_d0[pi] <= 32'((p_acc + mp) >>> 4);
-                q_mtx[pi] <= p_mtx; q_mty[pi] <= p_mty; q_mdx[pi] <= p_mdx; q_mdy[pi] <= p_mdy;
-                q_x0[pi] <= p_x0; q_x1[pi] <= p_x1; q_y0[pi] <= p_y0; q_y1[pi] <= p_y1;
+                pin_shapes[pi].q_d0 <= 32'((p_acc + mp) >>> 4);
+                pin_shapes[pi].q_mtx <= p_mtx; pin_shapes[pi].q_mty <= p_mty; pin_shapes[pi].q_mdx <= p_mdx; pin_shapes[pi].q_mdy <= p_mdy;
+                pin_shapes[pi].q_x0 <= p_x0; pin_shapes[pi].q_x1 <= p_x1; pin_shapes[pi].q_y0 <= p_y0; pin_shapes[pi].q_y1 <= p_y1;
                 key[pi] <= p_db; ofog[pi] <= fog_of(p_db);
                 fst <= F_PNEXT;
             end
             F_PNEXT: begin pi <= pi + 1'b1; fst <= F_P0; end
 
-            // ------------------------------------------------ chaos walls: projected rectangles
             F_W0: begin
                 if (!s_chaos || s_w[wk].y == 0) begin
                     w_x0[wk] <= 10'd1023; w_y0[wk] <= 10'd1023; w_x1[wk] <= 0; w_y1[wk] <= 0;
@@ -576,17 +575,16 @@ module bowling_renderer
                     w_x0[wk] <= clampx(xa, 10'd639); w_x1[wk] <= clampx(xb, 10'd639);
                     w_y0[wk] <= clampx(ya, 10'd479); w_y1[wk] <= clampx(yb, 10'd479);
                 end
-                // hazard stripes about a third of the wall height wide
+
                 w_sh[wk] <= h >= 32'sd2048 ? 3'd5 : h >= 32'sd1024 ? 3'd4 : h >= 32'sd512 ? 3'd3 : h >= 32'sd256 ? 3'd2 : 3'd1;
                 fst <= wk ? F_K0 : F_W0; wk <= 1'b1;
             end
-            // ------------------------------------------------ object 13: pickup coin or split ball (never both:
-            // the split ball only exists once its coin has been picked up)
+
             F_K0: begin
                 u_cos <= SIN64[6'(fcnt[5:0] + 6'd16)];
                 if (s_chaos && s_pk != 0 && !s_picked) begin
                     x_coin <= 1; pj_x <= 32'(s_pkx) <<< 17; pj_y <= 32'(s_pky) <<< 20;
-                    pj_z <= 32'sd786432 + (32'(SIN64[fcnt[7:2]]) <<< 3);       // floats 12 in up, bobs +-2 in
+                    pj_z <= 32'sd786432 + (32'(SIN64[fcnt[7:2]]) <<< 3);
                     pj_ret <= F_K1; fst <= F_PJ0;
                 end else begin key[13] <= KEY_MAX; el_en <= 0; el_idx <= 2'd2; el_ret <= F_RQ; fst <= F_EL0; end
             end
@@ -594,7 +592,7 @@ module bowling_renderer
                 if (!pj_ok) begin key[13] <= KEY_MAX; el_en <= 0; el_idx <= 2'd2; el_ret <= F_RQ; fst <= F_EL0; end
                 else begin
                     key[13] <= pj_d; ofog[13] <= fog_of(pj_d); el_cx <= pj_sx; el_cy <= pj_sy;
-                    div_n <= (x_coin ? 44'sd393216 : 44'sd278528) <<< 14; div_d <= 32'(pj_d); div_go <= 1;   // 6 in coin / ball
+                    div_n <= (x_coin ? 44'sd393216 : 44'sd278528) <<< 14; div_d <= 32'(pj_d); div_go <= 1;
                     dv_ret <= F_K2; fst <= F_DW;
                 end
             end
@@ -602,39 +600,36 @@ module bowling_renderer
                 logic signed [31:0] r;
                 r = div_q > 44'sd16368 ? 32'sd16368 : div_q < 44'sd32 ? 32'sd32 : 32'(div_q);
                 u_r <= r; el_ry <= r; el_rx <= r;
-                if (x_coin) fst <= F_U3;                                   // coin: edge-on width r*|cos|
+                if (x_coin) fst <= F_U3;
                 else begin el_en <= 1; el_idx <= 2'd2; el_ret <= F_RQ; fst <= F_EL0; end
             end
             F_U3: begin el_rx <= 32'(mp >>> 14); el_en <= 1; el_idx <= 2'd2; el_ret <= F_RQ; fst <= F_EL0; end
             F_RQ: begin ri <= 0; rj <= 0; rcnt <= 0; fst <= F_R0; end
 
-            // ------------------------------------------------ depth rank (0 = nearest)
             F_R0: fst <= F_R1;
             F_R1: begin
                 logic [3:0] c;
-                c = rcnt + ((key[rj] < key[ri] || (key[rj] == key[ri] && rj < ri)) ? 4'd1 : 4'd0);
+                c = rcnt + (($signed({key[rj], rj}) < $signed({key[ri], ri})) ? 4'd1 : 4'd0);
                 if (rj == 4'd13) begin
                     rank[ri] <= c; rcnt <= 0; rj <= 0;
                     if (ri == 4'd13) fst <= F_G0; else ri <= ri + 1'b1;
                 end else begin rcnt <= c; rj <= rj + 1'b1; end
             end
 
-            // ------------------------------------------------ bowler ghost billboard
             F_G0: begin
                 if (!g_vis) begin g_x0 <= 10'd1023; g_y0 <= 10'd1023; g_x1 <= 0; g_y1 <= 0; fst <= F_IDLE; end
                 else if (s_stage == SETUP && g_wy - s_camy < 32'sd6291456) begin
-                    // zoomed (pin) view: camera is past the bowler, so keep it over the shoulder:
-                    // 96 in ahead of the camera, sunk 30 in so head and shoulders sit low on screen
+
                     pj_x <= s_bowler; pj_y <= s_camy + 32'sd6291456; pj_z <= -32'sd1966080;
                     pj_ret <= F_G1; fst <= F_PJ0;
                 end else begin pj_x <= s_bowler; pj_y <= g_wy; pj_z <= 0; pj_ret <= F_G1; fst <= F_PJ0; end
             end
             F_G1: begin
-                if (!pj_ok || pj_d < 32'sd2621440) begin                // behind or too close (40 in)
+                if (!pj_ok || pj_d < 32'sd2621440) begin
                     g_x0 <= 10'd1023; g_y0 <= 10'd1023; g_x1 <= 0; g_y1 <= 0; fst <= F_IDLE;
                 end else begin
                     g_sx <= pj_sx; g_sy <= pj_sy;
-                    div_n <= 44'sd3145728 <<< 14; div_d <= 32'(pj_d);     // 48 in tall -> Q4 px
+                    div_n <= 44'sd3145728 <<< 14; div_d <= 32'(pj_d);
                     div_go <= 1; dv_ret <= F_G2; fst <= F_DW;
                 end
             end
@@ -642,7 +637,7 @@ module bowling_renderer
                 logic signed [31:0] h;
                 h = div_q > 44'sd65535 ? 32'sd65535 : div_q < 44'sd256 ? 32'sd256 : 32'(div_q);
                 g_h <= h;
-                div_n <= 44'sd134217728; div_d <= 32'(h);              // 128 texels * Q16 * Q4 / h
+                div_n <= 44'sd134217728; div_d <= 32'(h);
                 div_go <= 1; dv_ret <= F_G3; fst <= F_DW;
             end
             F_G3: begin
@@ -672,7 +667,6 @@ module bowling_renderer
         end
     end
 
-    // ================================================================ per-row setup (floor / wall)
     localparam logic [1:0] RM_FLOOR = 0, RM_PIT = 1, RM_WALL = 2;
     logic [3:0] rs;
     logic signed [11:0] syr;
@@ -685,21 +679,18 @@ module bowling_renderer
     logic signed [17:0] rb;
     wire signed [42:0] rp = ra * rb;
     logic signed [43:0] n_dq;
-    logic signed [31:0] n_dsel, n_du, n_u0, n_y, n_zw, n_xc, n_ua;
-    logic n_bnc, x_aimb, r_aimb;        // rev19: aim guide past a rail bounce (Bank Shot)
+    logic signed [31:0] n_dsel, n_du, n_u0, n_y, n_zw, n_xc;
+    logic n_bnc;
     wire s_bank = s_chaos && s_pk == 3'(PK_RAILS) && !s_narrow;
     logic [1:0] n_mode;
-    // current-row registers
-    logic [1:0] r_mode, r_fog, r_zone;
-    logic signed [31:0] r_du, r_u0, r_y, r_zrel, r_ua;
-    logic r_seam, r_foul, r_appr, r_deck, r_gloss, r_dots, r_aim, r_stripe;
-    logic [2:0] r_hz, x_hz;
-    logic [15:0] r_ahw [0:3];
-    // next-row staging
-    logic [1:0] x_fog, x_zone;
-    logic signed [31:0] x_zrel;
-    logic x_seam, x_foul, x_appr, x_deck, x_gloss, x_dots, x_aim, x_stripe;
-    logic [15:0] x_ahw [0:3];
+    typedef struct packed {
+        logic [1:0] mode, fog, zone;
+        logic signed [31:0] du, u0, y, zrel, ua;
+        logic seam, foul, appr, deck, gloss, dots, aim, aimb, stripe;
+        logic [2:0] hz;
+        logic [3:0][15:0] arrow_width;
+    } scanline_t;
+    scanline_t visible_row, next_row;
 
     wire signed [31:0] d_deck = 32'(DECK_END) - s_camy;
     wire signed [31:0] d_back = BACK_Y - s_camy;
@@ -743,11 +734,11 @@ module bowling_renderer
                 rs <= 4'd4;
             end
             4'd4: begin
-                n_zw <= s_h16 - 32'(rp >>> 4);                 // h - syr * D_back / F
+                n_zw <= s_h16 - 32'(rp >>> 4);
                 rs <= 4'd5;
             end
             4'd5: begin
-                // rev19 Bank Shot: fold the aim line off the guardrails (ball centre limit RAIL_X), up to 2 bounces
+
                 logic signed [31:0] xc;
                 logic b;
                 xc = s_bowler + 32'(rp >>> 16); b = 0;
@@ -762,45 +753,44 @@ module bowling_renderer
             4'd6: begin
                 logic signed [31:0] y, zw;
                 y = n_y; zw = n_zw;
-                n_ua <= U_MID + 32'(rp >>> 16);
-                x_fog <= n_mode == RM_WALL ? 2'd3 : fog_of(n_dsel);
-                x_seam <= n_du < 32'sd16384;
-                x_foul <= y > -32'sd39322 && y < 32'sd39322;
-                x_appr <= y <= -32'sd39322;
-                x_deck <= y >= 32'(PIN_Y0) - 32'sd393216;
-                x_gloss <= y > 0 && y < s_oil && y[22:16] < 7'd10;
-                x_dots <= y > 32'sd5455872 && y < 32'sd5554176;  // 83.25 .. 84.75 in
-                x_hz <= 3'd0;                                      // chaos hazard zone of this row
+                next_row.ua <= U_MID + 32'(rp >>> 16);
+                next_row.mode <= n_mode;
+                next_row.du <= n_du;
+                next_row.u0 <= n_u0;
+                next_row.y <= n_y;
+                next_row.fog <= n_mode == RM_WALL ? 2'd3 : fog_of(n_dsel);
+                next_row.seam <= n_du < 32'sd16384;
+                next_row.foul <= y > -32'sd39322 && y < 32'sd39322;
+                next_row.appr <= y <= -32'sd39322;
+                next_row.deck <= y >= 32'(PIN_Y0) - 32'sd393216;
+                next_row.gloss <= y > 0 && y < s_oil && y[22:16] < 7'd10;
+                next_row.dots <= y > 32'sd5455872 && y < 32'sd5554176;
+                next_row.hz <= 3'd0;
                 if (y[31:26] == 0) begin
-                    if (s_ta != 0 && y[25:20] >= s_a0 && y[25:20] < s_a1) x_hz <= s_ta;
+                    if (s_ta != 0 && y[25:20] >= s_a0 && y[25:20] < s_a1) next_row.hz <= s_ta;
                 end
-                x_aim <= s_aimshow && y > 32'sd393216 && y < (s_bank ? 32'sd35389440 : 32'sd11796480) && y[18];  // 45 ft on Bank Shot
-                x_aimb <= n_bnc;
+                next_row.aim <= s_aimshow && y > 32'sd393216 && y < (s_bank ? 32'sd35389440 : 32'sd11796480) && y[18];
+                next_row.aimb <= n_bnc;
                 for (int n = 0; n < 4; n++) begin
                     logic signed [31:0] rel;
                     rel = ARROW_TIP[n] - y;
-                    x_ahw[n] <= rel >= 0 && rel < 32'sd458752 ? 16'((rel >>> 4) + (rel >>> 6)) : 16'd0;
+                    next_row.arrow_width[n] <= rel >= 0 && rel < 32'sd458752 ? 16'((rel >>> 4) + (rel >>> 6)) : 16'd0;
                 end
-                x_zone <= zw < 0 ? 2'd0 : zw < 32'sd1310720 ? 2'd1 : zw < 32'sd3670016 ? 2'd2 : 2'd3;
-                x_zrel <= zw - 32'sd1441792;
-                x_stripe <= zw >= 32'sd2883584 && zw < 32'sd3080192;
+                next_row.zone <= zw < 0 ? 2'd0 : zw < 32'sd1310720 ? 2'd1 : zw < 32'sd3670016 ? 2'd2 : 2'd3;
+                next_row.zrel <= zw - 32'sd1441792;
+                next_row.stripe <= zw >= 32'sd2883584 && zw < 32'sd3080192;
                 rs <= 4'd7;
             end
             4'd7: if (draw_x == 10'd799) begin
-                r_mode <= n_mode; r_du <= n_du; r_u0 <= n_u0; r_y <= n_y; r_ua <= n_ua;
-                r_fog <= x_fog; r_seam <= x_seam; r_foul <= x_foul; r_appr <= x_appr; r_deck <= x_deck;
-                r_gloss <= x_gloss; r_dots <= x_dots; r_aim <= x_aim; r_aimb <= x_aimb; r_zone <= x_zone; r_zrel <= x_zrel;
-                r_stripe <= x_stripe; r_hz <= x_hz;
-                for (int n = 0; n < 4; n++) r_ahw[n] <= x_ahw[n];
+                visible_row <= next_row;
                 rs <= 4'd0;
             end
             default: rs <= 0;
         endcase
     end
 
-    // ================================================================ pixel units (stage 1)
     logic signed [31:0] U;
-    always_ff @(posedge clk) U <= draw_x == 10'd0 ? r_u0 : U + r_du;
+    always_ff @(posedge clk) U <= draw_x == 10'd0 ? visible_row.u0 : U + visible_row.du;
 
     logic e_in [0:2];
     logic signed [31:0] e_s [0:2];
@@ -809,14 +799,14 @@ module bowling_renderer
     genvar gi;
     generate
         for (gi = 0; gi < 3; gi++) begin : g_ell
-            ell_unit eu (.clk, .dx(draw_x), .dy(draw_y), .x0(e_x0[gi]), .x1(e_x1[gi]), .y0(e_y0[gi]),
-                .y1(e_y1[gi]), .u0sq(e_u0sq[gi]), .ds0(e_ds0[gi]), .dds(e_dds[gi]), .v0sq(e_v0sq[gi]),
-                .dv0(e_dv0[gi]), .ddv(e_ddv[gi]), .in(e_in[gi]), .s(e_s[gi]));
+            ell_unit eu (.clk, .dx(draw_x), .dy(draw_y), .x0(ellipses[gi].e_x0), .x1(ellipses[gi].e_x1), .y0(ellipses[gi].e_y0),
+                .y1(ellipses[gi].e_y1), .u0sq(ellipses[gi].e_u0sq), .ds0(ellipses[gi].e_ds0), .dds(ellipses[gi].e_dds), .v0sq(ellipses[gi].e_v0sq),
+                .dv0(ellipses[gi].e_dv0), .ddv(ellipses[gi].e_ddv), .in(e_in[gi]), .s(e_s[gi]));
         end
         for (gi = 0; gi < 10; gi++) begin : g_pin
-            pin_unit pu (.clk, .dx(draw_x), .dy(draw_y), .x0(q_x0[gi]), .x1(q_x1[gi]), .y0(q_y0[gi]),
-                .y1(q_y1[gi]), .t0(q_t0[gi]), .d0(q_d0[gi]), .mtx(q_mtx[gi]), .mty(q_mty[gi]),
-                .mdx(q_mdx[gi]), .mdy(q_mdy[gi]), .in(q_in[gi]), .t(q_t[gi]), .d(q_d[gi]));
+            pin_unit pu (.clk, .dx(draw_x), .dy(draw_y), .x0(pin_shapes[gi].q_x0), .x1(pin_shapes[gi].q_x1), .y0(pin_shapes[gi].q_y0),
+                .y1(pin_shapes[gi].q_y1), .t0(pin_shapes[gi].q_t0), .d0(pin_shapes[gi].q_d0), .mtx(pin_shapes[gi].q_mtx), .mty(pin_shapes[gi].q_mty),
+                .mdx(pin_shapes[gi].q_mdx), .mdy(pin_shapes[gi].q_mdy), .in(q_in[gi]), .t(q_t[gi]), .d(q_d[gi]));
         end
     endgenerate
     logic g_in;
@@ -824,7 +814,7 @@ module bowling_renderer
     pin_unit gu (.clk, .dx(draw_x), .dy(draw_y), .x0(g_x0), .x1(g_x1), .y0(g_y0), .y1(g_y1),
         .t0(g_t0), .d0(g_d0), .mtx(32'sd0), .mty(g_step), .mdx(g_step), .mdy(32'sd0),
         .in(g_in), .t(g_t), .d(g_d));
-    // chaos wall coverage (rev16: two walls again, for Bank Shot)
+
     logic w_in [0:1], w_top [0:1], w_edge [0:1], w_st [0:1];
     always_ff @(posedge clk) begin
         for (int k = 0; k < 2; k++) begin
@@ -845,7 +835,6 @@ module bowling_renderer
         s2_gin <= g_in && g_t >= 0 && g_t < 32'sd8388608 && g_d >= 0 && g_d < 32'sd4194304;
     end
 
-    // ================================================================ stage 2: classify
     function automatic logic [11:0] mix(input logic [11:0] c, input logic [11:0] h, input logic [1:0] l);
         logic [11:0] o;
         for (int k = 0; k < 3; k++) begin
@@ -856,7 +845,7 @@ module bowling_renderer
         end
         return o;
     endfunction
-    // wood grain: add (tex - 8)/2 (near) or /4 (mid distance) to every channel, saturated
+
     function automatic logic [11:0] grain(input logic [11:0] c, input logic [3:0] t, input logic far);
         logic signed [5:0] d, v;
         d = far ? ($signed({2'b0, t}) - 6'sd8) >>> 2 : ($signed({2'b0, t}) - 6'sd8) >>> 1;
@@ -866,7 +855,7 @@ module bowling_renderer
         end
     endfunction
 
-    function automatic logic [11:0] dim(input logic [11:0] c, input logic [1:0] k);   // k/8 darker
+    function automatic logic [11:0] dim(input logic [11:0] c, input logic [1:0] k);
         logic [11:0] o;
         for (int j = 0; j < 3; j++) begin
             logic [3:0] v;
@@ -882,15 +871,22 @@ module bowling_renderer
     endfunction
     function automatic logic [11:0] brighten(input logic [11:0] c);
         logic [11:0] o;
-        for (int j = 0; j < 3; j++) o[4*j +: 4] = c[4*j +: 4] > 4'd13 ? 4'd15 : c[4*j +: 4] + 4'd2;
+        for (int j = 0; j < 3; j++) begin
+            logic [4:0] expanded;
+            expanded = {1'b0, c[4*j +: 4]} + 5'd2;
+            o[4*j +: 4] = expanded[4] ? 4'hF : expanded[3:0];
+        end
         return o;
     endfunction
+
     function automatic logic [2:0] arrow_n(input logic [5:0] b);
-        case (b)
-            6'd31: return 3'd0;
-            6'd26, 6'd36: return 3'd1;
-            6'd21, 6'd41: return 3'd2;
-            6'd16, 6'd46: return 3'd3;
+        logic [5:0] distance;
+        distance = b >= 31 ? b - 6'd31 : 6'd31 - b;
+        case (distance)
+            0: return 3'd0;
+            5: return 3'd1;
+            10: return 3'd2;
+            15: return 3'd3;
             default: return 3'd7;
         endcase
     endfunction
@@ -904,14 +900,11 @@ module bowling_renderer
     logic [11:0] s2_bg;
     logic s2_floor, s2_bsh1, s2_bsh2, s2_psh;
 
-    // ---------------------------------------------------- wood texture (bitmap, perspective-correct)
-    // 64 x 256 texels of grain brightness: U (boards, per pixel) selects the column, the row's
-    // world Y (2 in per texel) the line; each 4-board group is offset so the repeat is hidden.
     (* rom_style = "block" *) logic [3:0] WOOD [0:16383];
     initial $readmemh("assets/wood_texture.mem", WOOD);
     logic [3:0] s2_wtex;
     logic s2_wood;
-    always_ff @(posedge clk) s2_wtex <= WOOD[{8'(r_y[24:17] + {U[21:18], 4'b0110}), U[17:12]}];
+    always_ff @(posedge clk) s2_wtex <= WOOD[{8'(visible_row.y[24:17] + {U[21:18], 4'b0110}), U[17:12]}];
     logic s2_bcov;
     logic [2:0] s2_bcode;
     logic s2_wcov [0:1];
@@ -921,7 +914,7 @@ module bowling_renderer
     logic [2:0] s2_pband [0:9];
 
     always_ff @(posedge clk) begin
-        // ---------------------------------------------------- background
+
         logic signed [9:0] lane_i;
         logic [21:0] ul;
         logic [5:0] bi;
@@ -930,46 +923,46 @@ module bowling_renderer
         logic other, wood;
         lane_i = 10'(U >>> 22);
         ul = U[21:0]; bi = U[21:16]; bf = U[15:0];
-        bfd = bf[15] ? bf - 16'd32768 : 16'd32768 - bf;          // distance from board centre
+        bfd = bf[15] ? bf - 16'd32768 : 16'd32768 - bf;
         other = lane_i != 0;
         c = 12'h000;
         wood = 0;
-        s2_floor <= r_mode == RM_FLOOR;
-        if (r_mode == RM_FLOOR) begin
+        s2_floor <= visible_row.mode == RM_FLOOR;
+        if (visible_row.mode == RM_FLOOR) begin
             logic [1:0] tone;
             tone = {bi[0] ^ bi[3] ^ lane_i[0], bi[1] ^ bi[4]};
-            if (r_appr) begin
+            if (visible_row.appr) begin
                 wood = 1;
                 c = tone[0] ? 12'hB84 : 12'hC95;
-                if (r_seam && bf < r_du[15:0]) c = 12'h853;
-            end else if (ul >= 22'd786432 && ul < 22'd3342336) begin              // lane boards
+                if (visible_row.seam && bf < visible_row.du[15:0]) c = 12'h853;
+            end else if (ul >= 22'd786432 && ul < 22'd3342336) begin
                 wood = 1;
                 case (tone)
                     2'd0: c = 12'hEA6; 2'd1: c = 12'hD95; 2'd2: c = 12'hEB6; default: c = 12'hC95;
                 endcase
-                if (r_deck) c = tone[0] ? 12'hFC8 : 12'hEB7;
-                if (r_seam && bf < r_du[15:0]) c = 12'h963;
+                if (visible_row.deck) c = tone[0] ? 12'hFC8 : 12'hEB7;
+                if (visible_row.seam && bf < visible_row.du[15:0]) c = 12'h963;
                 begin
                     logic [2:0] an;
                     an = arrow_n(bi);
-                    if (an != 3'd7 && bfd < r_ahw[an[1:0]]) c = 12'h722;
+                    if (an != 3'd7 && bfd < visible_row.arrow_width[an[1:0]]) c = 12'h722;
                 end
-                if (r_dots && dot_b(bi) && bfd < 16'd12000) c = 12'h632;
-                if (r_gloss && (ul > 22'd1409024 ? ul - 22'd1409024 : 22'd1409024 - ul) < 22'd655360 + 22'd65536)
+                if (visible_row.dots && dot_b(bi) && bfd < 16'd12000) c = 12'h632;
+                if (visible_row.gloss && (ul > 22'd1409024 ? ul - 22'd1409024 : 22'd1409024 - ul) < 22'd655360 + 22'd65536)
                     c = brighten(c);
-                if (r_hz != 0 && !r_deck && !other) begin
-                    case (r_hz)
-                        3'(HZ_ICE): begin                       // frosted ice, twinkling sparkles
+                if (visible_row.hz != 0 && !visible_row.deck && !other) begin
+                    case (visible_row.hz)
+                        3'(HZ_ICE): begin
                             c = tone[0] ? 12'hBDF : 12'hCEF;
-                            if ((U[18:16] ^ r_y[19:17] ^ fcnt[5:3]) == 3'd0 && bf < 16'h2800) c = 12'hFFF;
+                            if ((U[18:16] ^ visible_row.y[19:17] ^ fcnt[5:3]) == 3'd0 && bf < 16'h2800) c = 12'hFFF;
                         end
-                        3'(HZ_PAD): begin                       // rev16 launch pad: pulsing orange stripes
-                            c = (r_y[19:18] == fcnt[4:3]) ? 12'hFE5 : r_y[18] ? 12'hF80 : 12'hD50;
+                        3'(HZ_PAD): begin
+                            c = (visible_row.y[19:18] == fcnt[4:3]) ? 12'hFE5 : visible_row.y[18] ? 12'hF80 : 12'hD50;
                         end
                         default: ;
                     endcase
                 end
-                if (s_narrow && !other && !r_deck) begin           // Gutter Alley: 20 in lane, deep channels
+                if (s_narrow && !other && !visible_row.deck) begin
                     logic [21:0] ad;
                     ad = ul > 22'd2064384 ? ul - 22'd2064384 : 22'd2064384 - ul;
                     if (ad >= 22'd615850) begin
@@ -978,29 +971,29 @@ module bowling_renderer
                             ad < 22'd780000 ? (s_rails ? 12'h3BE : 12'h778) : 12'h445;
                     end
                 end
-                if (!other && r_aim) begin
+                if (!other && visible_row.aim) begin
                     logic signed [31:0] da;
-                    da = U - r_ua;
-                    if ((da < 0 ? -da : da) < (r_du > 32'sd36000 ? r_du : 32'sd36000)) c = r_aimb ? 12'h5EF : 12'hFD2;  // cyan after a bounce
+                    da = U - visible_row.ua;
+                    if ((da < 0 ? -da : da) < (visible_row.du > 32'sd36000 ? visible_row.du : 32'sd36000)) c = visible_row.aimb ? 12'h5EF : 12'hFD2;
                 end
-            end else if (ul >= 22'd216924 && ul < 22'd3911762) begin              // gutters
+            end else if (ul >= 22'd216924 && ul < 22'd3911762) begin
                 logic [21:0] gd;
                 gd = ul < 22'd786432 ? (ul > 22'd501678 ? ul - 22'd501678 : 22'd501678 - ul)
                                      : (ul > 22'd3627016 ? ul - 22'd3627016 : 22'd3627016 - ul);
                 c = gd < 22'd131072 ? 12'h99A : gd < 22'd229376 ? 12'h778 : 12'h556;
-                if (s_rails && !s_narrow && !other && !r_deck)    // lit guardrail along the gutter
+                if (s_rails && !s_narrow && !other && !visible_row.deck)
                     c = gd < 22'd98304 ? (fcnt[4] ? 12'hDFF : 12'hAEF) : gd < 22'd196608 ? 12'h3BE : 12'h146;
-                if (r_deck) c = dim(c, 2'd1);
-            end else begin                                                        // caps between lanes
+                if (visible_row.deck) c = dim(c, 2'd1);
+            end else begin
                 c = (ul < 22'd216924 && ul > 22'd150000) || (ul >= 22'd3911762 && ul < 22'd3980000) ? 12'hBBB : 12'h532;
-                if (r_deck) c = 12'h321;
+                if (visible_row.deck) c = 12'h321;
             end
-            if (r_foul) begin c = 12'h211; wood = 0; end
+            if (visible_row.foul) begin c = 12'h211; wood = 0; end
             if (other) c = dim(c, 2'd2);
-        end else if (r_mode == RM_PIT) begin
+        end else if (visible_row.mode == RM_PIT) begin
             c = 12'h111;
         end else begin
-            case (r_zone)
+            case (visible_row.zone)
                 2'd0: c = 12'h111;
                 2'd1: c = 12'h001;
                 2'd2: begin
@@ -1011,56 +1004,51 @@ module bowling_renderer
                         endcase
                         if (s_chaos) c = lane_i[0] ? 12'h1AA : 12'h62B;
                         ax = $signed({10'd0, ul > 22'd2064384 ? ul - 22'd2064384 : 22'd2064384 - ul});
-                        v = r_zrel - ((ax >>> 1) + (ax >>> 3));
+                        v = visible_row.zrel - ((ax >>> 1) + (ax >>> 3));
                         if (v >= 0 && v < 32'sd196608) c = 12'hFFF;
                         else if (v >= 32'sd327680 && v < 32'sd524288) c = 12'hE22;
-                        if (r_stripe) c = s_chaos ? 12'h0FD : 12'hFC3;
+                        if (visible_row.stripe) c = s_chaos ? 12'h0FD : 12'hFC3;
                     end else c = 12'h112;
                 end
                 default: begin
-                    // rev21: upper back wall (far views only): ceiling light strip and a score monitor above every
-                    // lane, placed by screen row (the wall spans only ~1 in of height per 60 rows out there)
+
                     logic [21:0] md;
-                    md = ul > 22'd2064384 ? ul - 22'd2064384 : 22'd2064384 - ul;      // distance from lane centre
-                    c = r_zrel[20] ? 12'h224 : 12'h113;
+                    md = ul > 22'd2064384 ? ul - 22'd2064384 : 22'd2064384 - ul;
+                    c = visible_row.zrel[20] ? 12'h224 : 12'h113;
                     if (draw_y >= 10'd6 && draw_y < 10'd12) c = 12'hFEC;
                     else if (draw_y >= 10'd12 && draw_y < 10'd15) c = 12'h987;
                     else if (draw_y < 10'd6) c = 12'h112;
                     else if (draw_y >= 10'd28 && draw_y < 10'd62 && md < 22'd917504) begin
-                        if (md >= 22'd819200 || draw_y < 10'd30 || draw_y >= 10'd60) c = 12'h99A;          // bezel
+                        if (md >= 22'd819200 || draw_y < 10'd30 || draw_y >= 10'd60) c = 12'h99A;
                         else if (draw_y >= 10'd46 && draw_y < 10'd50 && md < 22'd589824)
-                            c = s_chaos ? 12'h0FD : 12'hFC3;                                       // score line
+                            c = s_chaos ? 12'h0FD : 12'hFC3;
                         else if (draw_y >= 10'd36 && draw_y < 10'd40 && md < 22'd393216) c = 12'hEEF;
-                        else c = draw_y[2] ? 12'h136 : 12'h125;                                    // screen
+                        else c = draw_y[2] ? 12'h136 : 12'h125;
                     end
                 end
             endcase
         end
         s2_bg <= c;
-        s2_wood <= wood && r_fog < 2'd2;          // far rows would alias: plain colour there
+        s2_wood <= wood && visible_row.fog < 2'd2;
 
-        // Rev13: cosmetic shadows removed to fit the complete feature set.
         s2_bsh2 <= 0; s2_bsh1 <= 0; s2_psh <= 0;
 
-        // ---------------------------------------------------- ball
         s2_bcov <= e_in[0] && e_s[0] < ONE24;
         begin
             logic [2:0] code;
-            code = e_s[0] > 32'sd13086228 ? 3'd1 : 3'd2;                       // rim beyond 0.78
+            code = e_s[0] > 32'sd13086228 ? 3'd1 : 3'd2;
             if (e_in[1] && e_s[1] < ONE24) code = e_s[1] < (ONE24 >>> 3) ? 3'd5 : e_s[1] < (ONE24 >>> 1) ? 3'd4 : 3'd3;
             s2_bcode <= code;
         end
 
-        // ---------------------------------------------------- chaos objects
         for (int k = 0; k < 2; k++) begin
             s2_wcov[k] <= w_in[k];
             s2_wcol[k] <= s_w[k].tall ? (w_top[k] ? 12'hFDD : w_edge[k] ? 12'h711 : w_st[k] ? 12'hE22 : 12'hEEE)
                                       : (w_top[k] ? 12'hFE9 : w_edge[k] ? 12'h420 : w_st[k] ? 12'hF90 : 12'h222);
         end
         s2_xcov <= e_in[2] && e_s[2] < ONE24;
-        s2_xrim <= e_s[2] > (x_coin ? 32'sd8053064 : 32'sd13086228);   // coin: gold rim outside 0.6
+        s2_xrim <= e_s[2] > (x_coin ? 32'sd8053064 : 32'sd13086228);
 
-        // ---------------------------------------------------- pins
         for (int i = 0; i < 10; i++) begin
             logic signed [31:0] hw, t, d;
             logic [5:0] ix;
@@ -1074,123 +1062,176 @@ module bowling_renderer
         end
     end
 
-    // ================================================================ stage 3: pick and shade
     localparam logic [11:0] HAZE = 12'h668;
     logic [11:0] s3_bg, s3_obj;
     logic s3_hit;
     logic [3:0] s3_ghost;
     always_ff @(posedge clk) s3_ghost <= s2_gin ? s2_ghost : 4'd0;
+    typedef struct packed {
+        logic [3:0] priority_rank;
+        logic [3:0] object_id;
+    } depth_candidate_t;
+    localparam depth_candidate_t NO_FRAGMENT = '{4'd15, 4'd15};
+
+    function automatic depth_candidate_t nearest(
+        input depth_candidate_t first, second
+    );
+        if (second.priority_rank < first.priority_rank) return second;
+        return first;
+    endfunction
+
+    wire depth_candidate_t depth_tree [1:31];
+    for (genvar node = 1; node < 16; node++) begin : depth_nodes
+        assign depth_tree[node] = nearest(depth_tree[2*node], depth_tree[2*node+1]);
+    end
+    for (genvar leaf = 0; leaf < 16; leaf++) begin : depth_leaves
+        if (leaf == 0) begin : ball
+            logic [3:0] ball_rank;
+            always_comb begin
+
+                case (^rank[10])
+                    1'b0, 1'b1: ball_rank = rank[10];
+                    default: ball_rank = 0;
+                endcase
+            end
+            assign depth_tree[16+leaf] = (s2_bcov === 1'b1) ? {ball_rank, 4'd10} : NO_FRAGMENT;
+        end else if (leaf <= 13) begin : object
+            localparam int ID = leaf <= 10 ? leaf - 1 : leaf;
+            wire covered;
+            if (leaf <= 10) assign covered = s2_pcov[ID];
+            else if (leaf <= 12) assign covered = s2_wcov[ID-11];
+            else assign covered = s2_xcov;
+
+            depth_candidate_t candidate;
+            always_comb begin
+                candidate = NO_FRAGMENT;
+                if (covered && rank[ID] < 4'd15) candidate = {rank[ID], 4'(ID)};
+            end
+            assign depth_tree[16+leaf] = candidate;
+        end else begin : empty
+            assign depth_tree[16+leaf] = NO_FRAGMENT;
+        end
+    end
+
+    localparam logic [11:0] BALL_PALETTE [0:3][0:2] =
+        '{'{12'h25D,12'h48F,12'h9BF}, '{12'hC23,12'hE55,12'hF99},
+          '{12'h2A4,12'h4D6,12'h9FA}, '{12'h93C,12'hB5E,12'hDAF}};
+    localparam logic [11:0] PIN_PALETTE [0:2][0:4] =
+        '{'{12'hFFF,12'hDDE,12'hBBC,12'h99A,12'h667},
+          '{12'hBCD,12'h9AB,12'h789,12'h567,12'h345},
+          '{12'hF33,12'hD22,12'hB12,12'h911,12'h611}};
+
+    function automatic logic [11:0] pickup_shade(
+        input logic coin, rim, flash, input logic [1:0] ball_team, input logic [2:0] tool_id
+    );
+        if (!coin) return rim ? 12'h627 : (ball_team == 2'd3 ? 12'h93C : 12'h25D);
+        if (rim) return flash ? 12'hFE5 : 12'hFB2;
+        case (tool_id)
+            3'd1: return 12'h4BF;
+            3'd2: return 12'h3E6;
+            3'd3: return 12'h889;
+            3'd4: return 12'hC5F;
+            default: return 12'hF73;
+        endcase
+    endfunction
+
+    function automatic logic [11:0] ball_shade(
+        input logic [1:0] team, input logic [2:0] band,
+        input logic powered, flash
+    );
+        logic [1:0] color_index;
+        case (team)
+            2'd0, 2'd1, 2'd2: color_index = team;
+            default: color_index = 3;
+        endcase
+        case (band)
+            3'd0: return 12'h111;
+            3'd1: return powered ? (flash ? 12'hFE5 : 12'hF83) : dim(BALL_PALETTE[color_index][0], 2'd2);
+            3'd2, 3'd3, 3'd4: return BALL_PALETTE[color_index][band - 3'd2];
+            default: return 12'hFFF;
+        endcase
+    endfunction
+
+    function automatic logic [11:0] pin_shade(
+        input logic stripe, steel, input logic [2:0] band
+    );
+        logic [1:0] material;
+        logic [2:0] shade;
+        if (stripe) material = 2;
+        else if (steel) material = 1;
+        else material = 0;
+        case (band)
+            3'd0, 3'd1, 3'd2, 3'd3: shade = band;
+            default: shade = 4;
+        endcase
+        return PIN_PALETTE[material][shade];
+    endfunction
+
     always_ff @(posedge clk) begin
         logic [11:0] bg;
-        logic [3:0] best;
         logic [3:0] who;
         logic hit;
         logic [11:0] oc;
         bg = s2_bg;
-        if (s2_wood) bg = grain(bg, s2_wtex, r_fog[0]);
+        if (s2_wood) bg = grain(bg, s2_wtex, visible_row.fog[0]);
         if (s2_floor) begin
             if (s2_bsh2) bg = dim(bg, 2'd3);
             else if (s2_bsh1 || s2_psh) bg = dim(bg, 2'd2);
         end
-        s3_bg <= mix(bg, HAZE, r_fog);
+        s3_bg <= mix(bg, HAZE, visible_row.fog);
 
-        best = 4'd15; who = 4'd15; hit = 0;
-        if (s2_bcov) begin best = rank[10]; who = 4'd10; hit = 1; end
-        for (int i = 0; i < 10; i++)
-            if (s2_pcov[i] && rank[i] < best) begin best = rank[i]; who = 4'(i); hit = 1; end
-        for (int k = 0; k < 2; k++)
-            if (s2_wcov[k] && rank[11 + k] < best) begin best = rank[11 + k]; who = 4'(11 + k); hit = 1; end
-        if (s2_xcov && rank[13] < best) begin best = rank[13]; who = 4'd13; hit = 1; end
-        oc = 12'h000;
-        if (who == 4'd11 || who == 4'd12) oc = mix(s2_wcol[who[0] ? 0 : 1], HAZE, ofog[who]);
-        else if (who == 4'd13) begin
-            logic [11:0] f;
-            if (!x_coin) f = s2_xrim ? 12'h627 : (s_color == 2'd3 ? 12'h93C : 12'h25D);
-            else if (s2_xrim) f = fcnt[3] ? 12'hFE5 : 12'hFB2;              // twinkling gold rim
-            else case (s_pk)                                                  // face tinted by the tool
-                3'd1: f = 12'h4BF;  3'd2: f = 12'h3E6;  3'd3: f = 12'h889;  3'd4: f = 12'hC5F;  default: f = 12'hF73;
-            endcase
-            oc = mix(f, HAZE, ofog[13]);
-        end else if (who == 4'd10) begin
-            logic [11:0] base, light, lighter;
-            case (s_color)
-                2'd0: begin base = 12'h25D; light = 12'h48F; lighter = 12'h9BF; end
-                2'd1: begin base = 12'hC23; light = 12'hE55; lighter = 12'hF99; end
-                2'd2: begin base = 12'h2A4; light = 12'h4D6; lighter = 12'h9FA; end
-                default: begin base = 12'h93C; light = 12'hB5E; lighter = 12'hDAF; end
-            endcase
-            case (s2_bcode)
-                3'd0: oc = 12'h111;
-                3'd1: oc = s_pwr && s_chaos ? (fcnt[3] ? 12'hFE5 : 12'hF83) : dim(base, 2'd2);
-                3'd2: oc = base;
-                3'd3: oc = light;
-                3'd4: oc = lighter;
-                default: oc = 12'hFFF;
-            endcase
-            oc = mix(oc, HAZE, ofog[10]);
-        end else if (hit) begin
-            logic [2:0] bd;
-            bd = 3'd0;
-            for (int i = 0; i < 10; i++) if (who == 4'(i)) begin
-                bd = s2_pband[i];
-                if (s2_pstr[i])
-                    case (s2_pband[i])
-                        3'd0: oc = 12'hF33; 3'd1: oc = 12'hD22; 3'd2: oc = 12'hB12; 3'd3: oc = 12'h911; default: oc = 12'h611;
-                    endcase
-                else if (s_steel)                                // iron pins: dark brushed steel
-                    case (s2_pband[i])
-                        3'd0: oc = 12'hBCD; 3'd1: oc = 12'h9AB; 3'd2: oc = 12'h789; 3'd3: oc = 12'h567; default: oc = 12'h345;
-                    endcase
-                else
-                    case (s2_pband[i])
-                        3'd0: oc = 12'hFFF; 3'd1: oc = 12'hDDE; 3'd2: oc = 12'hBBC; 3'd3: oc = 12'h99A; default: oc = 12'h667;
-                    endcase
-                oc = mix(oc, HAZE, ofog[i]);
-            end
-        end
-        s3_obj <= oc; s3_hit <= hit;
+        who = depth_tree[1].object_id;
+        hit = who != 4'd15;
+
+        case (who)
+            4'd10: oc = ball_shade(s_color,s2_bcode,s_pwr && s_chaos,fcnt[3]);
+            4'd11, 4'd12: oc = s2_wcol[who[0] ? 0 : 1];
+            4'd13: oc = pickup_shade(x_coin,s2_xrim,fcnt[3],s_color,s_pk);
+            4'd15: oc = 0;
+            default: oc = pin_shade(s2_pstr[who],s_steel,s2_pband[who]);
+        endcase
+        s3_obj <= hit ? mix(oc, HAZE, ofog[who]) : 12'h000;
+        s3_hit <= hit;
     end
 
-    // ================================================================ stage 4 + HUD
-    // overflow-safe blend: (3 c + 5 h) / 8
     function automatic logic [11:0] ghost(input logic [11:0] c, input logic [11:0] h, input logic edg);
         logic [11:0] o;
         for (int k = 0; k < 3; k++) begin
             logic [6:0] a, b, v;
             a = {3'b0, c[4*k +: 4]}; b = {3'b0, h[4*k +: 4]};
-            // body 5/8 toward the shade; silhouette texels 3/8 (anti-aliased edge)
-            v = edg ? (a + a + a + a + a + b + b + b) >> 3 : (a + a + a + b + b + b + b + b) >> 3;
+
+            v = edg ? ((a << 2) + a + (b << 1) + b) >> 3
+                    : ((a << 1) + a + (b << 2) + b) >> 3;
             o[4*k +: 4] = v[3:0];
         end
         return o;
     endfunction
+
     function automatic logic [11:0] bowler_tint(input logic[3:0] shade,input logic[1:0] team);
         logic [3:0] dim;
         dim={1'b0,shade[3:1]};
-        case(team)
-            0:return {dim,shade,shade};
-            1:return {shade,dim,shade};
-            2:return {shade,dim,dim};
-            default:return {shade,shade,dim};
-        endcase
+        return {team == 0 ? dim : shade,
+                (team == 1 || team == 2) ? dim : shade,
+                team[1] ? dim : shade};
     endfunction
     logic [11:0] s4;
+
     always_ff @(posedge clk) begin
         logic [11:0] c;
         c = s3_hit ? s3_obj : s3_bg;
-        // see-through shaded bowler: 5/8 toward a lit, slightly blue grey (shade 1..14);
-        // silhouette texels (15) blend 3/8 toward a light rim so the outline is not jagged
+
         if (s3_ghost == 4'd15) s4 <= ghost(c, 12'hDDE, 1'b1);
         else if (s3_ghost != 0) s4 <= ghost(c, bowler_tint(s3_ghost,ball_color), 1'b0);
         else s4 <= c;
     end
 
     always_ff @(posedge clk) begin
+
         logic [11:0] o;
         case (hud_mode)
             2'd1: o = hud_rgb;
             2'd2: o = {1'b0, s4[11:9], 1'b0, s4[7:5], 1'b0, s4[3:1]} + 12'h112;
-            2'd3: o = {1'b0, s4[11:9], 1'b0, s4[7:5], 1'b0, s4[3:1]} +          // translucent tint
+            2'd3: o = {1'b0, s4[11:9], 1'b0, s4[7:5], 1'b0, s4[3:1]} +
                       {1'b0, hud_rgb[11:9], 1'b0, hud_rgb[7:5], 1'b0, hud_rgb[3:1]};
             default: o = s4;
         endcase

@@ -10,8 +10,6 @@
 //    For use with ECE 385 USB + HDMI                                    --
 //    University of Illinois ECE Department                              --
 //-------------------------------------------------------------------------
-
-
 module bowling_top
     import bowling_pkg::*;
 #(
@@ -24,7 +22,6 @@ module bowling_top
     output wire spkl, spkr,
     inout wire nunchuk_sda, nunchuk_scl,
 
-    //USB signals
     input logic [0:0] gpio_usb_int_tri_i,
     output logic gpio_usb_rst_tri_o,
     input logic usb_spi_miso,
@@ -32,34 +29,28 @@ module bowling_top
     output logic usb_spi_sclk,
     output logic usb_spi_ss,
 
-    //UART
     input logic uart_rtl_0_rxd,
     output logic uart_rtl_0_txd,
 
-    //HDMI
     output logic hdmi_tmds_clk_n,
     output logic hdmi_tmds_clk_p,
     output logic [2:0]hdmi_tmds_data_n,
     output logic [2:0]hdmi_tmds_data_p,
 
-    //HEX displays
     output logic [7:0] hex_segA,
     output logic [3:0] hex_gridA,
     output logic [7:0] hex_segB,
     output logic [3:0] hex_gridB
 );
 
-    // Clock and reset domain
     logic pix_clk, pix_clk_5x;
     logic clk, clk_100MHz;
     logic locked, reset_ah;
 
-    // Raster coordinates and timing
     logic [9:0] drawX, drawY;
     logic hsync, vsync, vde;
     logic hsync_rgb, vsync_rgb, vde_rgb;
 
-    // Renderer output and brightness-adjusted HDMI channels
     logic [3:0] red_r, green_r, blue_r;
     logic [3:0] red, green, blue;
 
@@ -67,13 +58,9 @@ module bowling_top
     IBUF board_clk_buffer (.I(Clk), .O(board_clk));
     assign reset_ah = reset_rtl_0;
 
-
-    // Rev15: MicroBlaze block design removed (its only job was the USB mouse firmware).
-    // Ports stay so the board constraints are unchanged; drive the USB chip and UART idle.
-    assign gpio_usb_rst_tri_o = 1'b0;   // hold the MAX3421E in reset
+    assign gpio_usb_rst_tri_o = 1'b0;
     assign usb_spi_ss = 1'b1; assign usb_spi_sclk = 1'b0; assign usb_spi_mosi = 1'b0;
 
-    //clock wizard configured with a 1x and 5x clock for HDMI
     clk_wiz_0 clk_wiz (
         .clk_out1(pix_clk),
         .clk_out2(pix_clk_5x),
@@ -82,7 +69,6 @@ module bowling_top
         .clk_in1(board_clk)
     );
 
-    //VGA Sync signal generator
     vga_controller vga (
         .pixel_clk(pix_clk),
         .reset(reset_ah),
@@ -93,14 +79,13 @@ module bowling_top
         .drawY(drawY)
     );
 
-    //Real Digital VGA to HDMI converter
     hdmi_tx_0 vga_to_hdmi (
-        //Clocking and Reset
+
         .pix_clk(pix_clk),
         .pix_clkx5(pix_clk_5x),
         .pix_clk_locked(locked),
         .rst(reset_ah),
-        //Color and Sync Signals
+
         .red(red),
         .green(green),
         .blue(blue),
@@ -108,21 +93,17 @@ module bowling_top
         .vsync(vsync_rgb),
         .vde(vde_rgb),
 
-        //aux Data (unused)
         .aux0_din(4'b0),
         .aux1_din(4'b0),
         .aux2_din(4'b0),
         .ade(1'b0),
 
-        //Differential outputs
         .TMDS_CLK_P(hdmi_tmds_clk_p),
         .TMDS_CLK_N(hdmi_tmds_clk_n),
         .TMDS_DATA_P(hdmi_tmds_data_p),
         .TMDS_DATA_N(hdmi_tmds_data_n)
     );
 
-
-    // Hold the game in reset until the pixel clock is stable.
     logic [1:0] game_reset_pipe = '1;
     wire game_reset_async = reset_ah | ~locked;
     always_ff @(posedge pix_clk or posedge game_reset_async) begin
@@ -170,7 +151,6 @@ module bowling_top
         .valid            (nunchuk_valid)
     );
 
-    // ------------------------------------------------------------ swing detector
     logic swing_enable, throw_pulse, drop_pulse, cancel_pulse;
     logic [16:0] sw_speed;
     logic signed [7:0] sw_spin, sw_pull, roll_live;
@@ -203,7 +183,6 @@ module bowling_top
         .z_down           (z_down)
     );
 
-    // ------------------------------------------------------------ physics engine
     logic ph_start, ph_step, ph_busy, ph_done, ph_ball_active, ph_gutter, ph_entry_valid;
     logic ev_ball_hit, ev_pin_fall, ev_wall,ev_impact;
     logic [7:0] impact_strength;
@@ -218,7 +197,7 @@ module bowling_top
     logic [2:0] pin_state [0:9];
     logic [11:0] pin_tilt [0:9];
     logic signed [15:0] pin_ux [0:9], pin_uy [0:9];
-    // chaos level features (rev12)
+
     logic ph_replay, ph_jump, ph_iron, ph_narrow, ph_picked, ph_blocked, ph_jumped, ph_ball2_active;
     chaos_wall_t ph_wall0, ph_wall1;
     logic [5:0] ph_ramp_y, ph_pk_y;
@@ -291,7 +270,6 @@ module bowling_top
         .x0               (ph_x0)
     );
 
-    // ------------------------------------------------------------ game
     logic [3:0] stage, frame, banner, pins_this_ball;
     logic display_hold, player, cpu_turn, rolling_audio, audio_pwm;
     logic signed [31:0] cam_y, bowler_x;
@@ -425,8 +403,7 @@ module bowling_top
         .z_down           (z_down)
     );
 
-    // rev12: the SwingLab telemetry logger (SW0) is removed to free LUTs; the UART is MicroBlaze only
-    assign uart_rtl_0_txd = 1'b1;   // UART idle
+    assign uart_rtl_0_txd = 1'b1;
     assign {spkl, spkr} = {2{audio_pwm}};
     dynamic_audio #(.MUSIC_TRACK(MUSIC_TRACK)) audio (
         .clk              (pix_clk),
@@ -443,7 +420,6 @@ module bowling_top
         .volume           (volume)
     );
 
-    // ------------------------------------------------------------ video
     localparam int LAT = 5;
     logic [2:0] sync_pipe [0:LAT-1];
     always_ff @(posedge pix_clk) begin
@@ -528,7 +504,7 @@ module bowling_top
         .standing_view(standing_view),
         .hud_mode(hud_mode), .hud_rgb(hud_rgb), .red(red_r), .green(green_r), .blue(blue_r)
     );
-    // Brightness adjustment shared by all three color channels.
+
     function automatic logic [3:0] scale_channel(
         input logic [3:0] channel,
         input logic [1:0] level

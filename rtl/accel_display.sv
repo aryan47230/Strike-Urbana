@@ -1,4 +1,3 @@
-// Strike-Urbana button synchroniser (hex displays held dark since rev12).
 // Rewritten by the team from an AI-assisted draft.
 module accel_display #(
     parameter integer SAMPLE_CYCLES = 315000
@@ -20,7 +19,7 @@ module accel_display #(
         stable_stage <= rst ? 4'b0000 : input_stage;
     end
 
-    assign play_buttons = stable_stage[1:0] 
+    assign play_buttons = stable_stage[1:0]
                         & {2{~stable_stage[3]}};
 
     assign {

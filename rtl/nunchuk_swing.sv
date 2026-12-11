@@ -2,45 +2,27 @@
 // Rewritten by hand by the team: absv, the stick decode, the multiplier select, speed_of, power_of,
 // roll_live_next, the speed and spin mapping, the saturating counters, clamp_spin and the release step
 // (E_REL_DONE). Everything else in this file is AI-assisted.
-//
-// Wii-style control: hold Z (grip), swing back, swing forward, let go of Z.
-// No C button and no "learn the forward axis" calibration.
-//
-// Everything is axis-independent, so it does not matter how the Nunchuk is held:
-//  * |a| = sqrt(ax^2+ay^2+az^2) about the 512 zero. At rest |a| = 1 g (about 207
-//    counts in the team's logs). At the bottom of a pendulum swing the along-arm
-//    reading is g + v^2/r, so the peak excess (|a| - g) measures hand speed^2.
-//    Ball speed = isqrt(excess) mapped to 12..22 mph, plus a bonus for samples
-//    that hit the ADC rail (the Nunchuk clips near 2 g per axis).
-//  * Spin is the wrist roll angle atan2(ax, az) of the vector measured while the
-//    arm is loaded (excess > 0.3 g), averaged over the last 8 such samples. It is
-//    compared with a straight-release centre and with the roll at the start of the
-//    forward swing (the "doorknob" twist).
-//  * Releasing Z with no forward swing cancels (no throw). Releasing after the grip
-//    orientation changed (backswing) but before the forward surge drops the ball.
-// Each accepted 200 Hz sample runs a short sequential datapath (one multiplier,
-// bit-serial sqrt and CORDIC); it takes about 60 clocks.
 module nunchuk_swing
     import bowling_pkg::*;
 (
     input  logic clk, rst,
-    input  logic enable,              // a human player may throw now
+    input  logic enable,
     input  logic valid, sample_tick, z_down,
     input  logic [7:0] joy_x,
     input  logic [9:0] accel_x, accel_y, accel_z,
-    // throw result (one-cycle pulses; parameters held until the next result)
+
     output logic throw_pulse, drop_pulse, cancel_pulse,
-    output logic [16:0] speed,        // Q16 inches per 240 Hz substep
-    output logic signed [7:0] spin,   // + hooks left (toward -x)
-    output logic signed [7:0] pull,   // late-release angle offset, aim steps
-    output logic [1:0] quality,       // 0 perfect, 1 early (lofted), 2 late
-    output logic [5:0] power,         // 0..63 display of the last throw speed
-    // live feedback for the HUD / telemetry
-    output logic [1:0] swing_state,   // 0 idle, 1 grip, 2 forward swing
-    output logic [5:0] power_live,    // 0..63 from the peak so far
-    output logic [9:0] mag_live,      // |a| in counts
+    output logic [16:0] speed,
+    output logic signed [7:0] spin,
+    output logic signed [7:0] pull,
+    output logic [1:0] quality,
+    output logic [5:0] power,
+
+    output logic [1:0] swing_state,
+    output logic [5:0] power_live,
+    output logic [9:0] mag_live,
     output logic signed [7:0] roll_live,
-    output logic [9:0] g_mag          // learned 1 g magnitude
+    output logic [9:0] g_mag
 );
     localparam logic [1:0] S_IDLE = 2'd0, S_GRIP = 2'd1, S_FWD = 2'd2;
     localparam logic signed [12:0] CORDIC_ATAN [0:9] = '{13'sd512, 13'sd302, 13'sd160, 13'sd81, 13'sd41,
@@ -52,7 +34,6 @@ module nunchuk_swing
     } eng_t;
     eng_t eng;
 
-    // ------------------------------------------------------------ sample registers
     logic signed [10:0] cx, cy, cz, gx0, gy0, gz0;
     logic signed [10:0] wx [0:7], wz [0:7];
     logic signed [14:0] sum_x, sum_z;
@@ -69,11 +50,11 @@ module nunchuk_swing
     logic moved, z_prev, first_sample, z_now;
     logic signed [7:0] roll_fwd, roll_rel, stick_bias;
     logic signed [7:0] stick;
-    // CORDIC
+
     logic signed [17:0] cr_x, cr_y;
     logic signed [12:0] cr_ang;
     logic cr_for_release;
-    // shared multiplier (squares)
+
     logic signed [10:0] mul_a, mul_b;
     logic signed [21:0] mul_p;
     assign mul_p = mul_a * mul_b;
@@ -88,9 +69,7 @@ module nunchuk_swing
         return (11'(v) ^ mask) + 11'(v[10]);
     endfunction
 
-
     assign stick = $signed(joy_x ^ 8'h80);
-
 
     always_comb begin
         mul_a = cx;
@@ -107,13 +86,11 @@ module nunchuk_swing
         mul_b = mul_a;
     end
 
-
     function automatic logic [7:0] increment8(
         input logic [7:0] value
     );
         return value + 8'(!(&value));
     endfunction
-
 
     function automatic logic [3:0] increment4(
         input logic [3:0] value
@@ -121,13 +98,11 @@ module nunchuk_swing
         return value + 4'(!(&value));
     endfunction
 
-
     function automatic logic [1:0] increment2(
         input logic [1:0] value
     );
         return value + 2'(!(&value));
     endfunction
-
 
     function automatic logic signed [7:0] clamp_spin(
         input logic signed [9:0] value
@@ -141,7 +116,6 @@ module nunchuk_swing
         return value[7:0];
     endfunction
 
-    // speed mapping helpers (combinational, used in E_REL_DONE)
     logic [16:0] spd_base;
     logic [20:0] spd_calc;
     logic signed [10:0] spin_ang;
@@ -182,12 +156,7 @@ module nunchuk_swing
         if (spin_mag > 11'(ROLL_DEAD))
             roll_excess = 18'(spin_mag - 11'(ROLL_DEAD));
 
-        spin_scaled = (
-              (roll_excess << 7)
-            + (roll_excess << 5)
-            + (roll_excess << 3)
-            + roll_excess
-        ) >> 5;
+        spin_scaled = 18'(roll_excess * 18'(ROLL_SCALE)) >> 5;
 
         if (spin_scaled > 127)
             spin_scaled = 127;
@@ -213,7 +182,7 @@ module nunchuk_swing
         end else begin
             if (!valid || !enable) begin
                 swing_state <= S_IDLE;
-                z_prev <= z_down && valid;   // a Z already held when enabled is not a grip
+                z_prev <= z_down && valid;
             end
             case (eng)
             E_IDLE: if (valid && sample_tick) begin
@@ -228,7 +197,7 @@ module nunchuk_swing
             E_SQ2: begin
                 sq_v <= m2 + 21'(mul_p); sq_r <= 0; sq_bit <= 21'd1 << 18; eng <= E_SQRT;
             end
-            E_SQRT: begin                             // bit-serial floor sqrt
+            E_SQRT: begin
                 if (sq_bit == 0) begin
                     mag <= 10'(sq_r > 1023 ? 1023 : sq_r);
                     eng <= E_CH0;
@@ -247,9 +216,9 @@ module nunchuk_swing
             end
             E_CH1: begin chord2 <= chord2 + 21'(mul_p); eng <= E_CH2; end
             E_CH2: begin chord2 <= chord2 + 21'(mul_p); cr_for_release <= 0; eng <= E_ROLL_INIT; end
-            E_ROLL_INIT, E_REL_INIT: begin            // CORDIC vectoring: atan2(x=sin, z=cos)
+            E_ROLL_INIT, E_REL_INIT: begin
                 logic signed [17:0] vx, vz;
-                // live roll: averaged over the loaded window once it holds 2 samples
+
                 vx = (eng == E_REL_INIT || (swing_state != S_IDLE && win_n >= 2)) ? 18'(sum_x) : 18'(cx);
                 vz = (eng == E_REL_INIT || (swing_state != S_IDLE && win_n >= 2)) ? 18'(sum_z) : 18'(cz);
                 if (vz < 0) begin cr_x <= -vz; cr_y <= -vx; cr_ang <= vx < 0 ? -13'sd2048 : 13'sd2048; end
@@ -286,7 +255,7 @@ module nunchuk_swing
                     swing_state <= S_IDLE;
                 end else case (swing_state)
                 S_IDLE: begin
-                    // learn the 1 g magnitude while quiet and not gripping
+
                     if (!z_now && still && absv(ex) < 20 && first_sample == 0) begin
                         logic signed [11:0] g_new;
                         g_new = $signed({2'b0, g_mag}) + 12'(ex >>> 3);
@@ -308,11 +277,11 @@ module nunchuk_swing
                     if (ex > $signed(11'(MOVE_EX)) ||
                         (chord2 > 21'(MOVE_CHORD2) && absv(ex) < 62)) moved <= 1;
                     if (swing_state == S_GRIP) begin
-                        // optional accessibility spin bias: stick left/right while gripping
+
                         if (stick < -8'(STICK_SPIN_ON)) stick_bias <= 8'(STICK_SPIN);
                         else if (stick > 8'(STICK_SPIN_ON)) stick_bias <= -8'(STICK_SPIN);
                     end
-                    // forward surge (the bottom of the arc)
+
                     if (ex >= $signed(11'(FWD_ON))) begin
                         fwd_cnt <= increment2(fwd_cnt);
                     end else fwd_cnt <= 0;
@@ -327,7 +296,7 @@ module nunchuk_swing
                         if (absv(cx) >= SAT_LEVEL || absv(cy) >= SAT_LEVEL || absv(cz) >= SAT_LEVEL)
                             sat_cnt <= increment4(sat_cnt);
                     end
-                    // roll window: last 8 loaded samples
+
                     if (ex >= $signed(11'(ROLL_GATE))) begin
                         sum_x <= sum_x - 15'(wx[7]) + 15'(cx);
                         sum_z <= sum_z - 15'(wz[7]) + 15'(cz);
@@ -337,14 +306,14 @@ module nunchuk_swing
                     end
                     if (!z_now) begin
                         if (swing_state == S_FWD) begin
-                            eng <= E_REL_INIT;           // compute the throw
+                            eng <= E_REL_INIT;
                         end else begin
                             if (moved && t_grip >= 8'(DROP_MIN_T)) drop_pulse <= 1;
                             else cancel_pulse <= 1;
                         end
                         swing_state <= S_IDLE;
                     end else if (swing_state == S_FWD && since_peak >= 8'(LATE_LIMIT)) begin
-                        // swung without letting go: re-arm like holding the ball again
+
                         swing_state <= S_GRIP; fwd_cnt <= 0; peak_ex <= 0; since_peak <= 0;
                         sat_cnt <= 0; win_n <= 0; sum_x <= 0; sum_z <= 0;
                         for (int i = 0; i < 8; i++) begin wx[i] <= 0; wz[i] <= 0; end
@@ -353,7 +322,7 @@ module nunchuk_swing
                 default: swing_state <= S_IDLE;
                 endcase
             end
-            E_PK_INIT: begin   // live power meter from the peak so far (or 0)
+            E_PK_INIT: begin
                 sq_v <= peak_ex > 0 ? 21'(peak_ex) << 8 : 21'd0;
                 sq_r <= 0; sq_bit <= 21'd1 << 18;
                 eng <= E_PK_SQRT;
@@ -442,13 +411,11 @@ module nunchuk_swing
         end
     end
 
-    // The live roll register updates in the same cycle the forward state is entered.
     function automatic logic signed [7:0] roll_live_next(
         input logic signed [12:0] a
     );
         return a[11:4];
     endfunction
-
 
     function automatic logic [16:0] speed_of(
         input logic [20:0] r,
@@ -475,7 +442,6 @@ module nunchuk_swing
              ? 17'(SPEED_MAX)
              : 17'(velocity);
     endfunction
-
 
     function automatic logic [5:0] power_of(
         input logic [16:0] s

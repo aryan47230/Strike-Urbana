@@ -1,5 +1,4 @@
 // AI-assisted. Shared lossless Rice decoder for three PCM voices.
-
 module rice_audio #(
     parameter ASSET_DIR = "assets/"
 )(

@@ -97,6 +97,8 @@ class World:
     oil_end: int = C["OIL_END_HOUSE"]
     events: dict = field(default_factory=lambda: {"ball_pin": 0, "pin_pin": 0, "wall": 0, "max_imp": 0})
     entry_x: int = None        # ball x when it reaches the head-pin row (for AI/adapt)
+    j_fall: int = C["J_FALL"]     # fall / wobble thresholds for this throw (higher for slow balls)
+    j_wobble: int = C["J_WOBBLE"]
 
     # ------------------------------------------------------------------ setup
     @staticmethod
@@ -120,6 +122,9 @@ class World:
         self.lfsr = t.seed if t.seed else 0xACE1
         self.steps = self.quiet = 0
         self.entry_x = None
+        slow = min(max(C["SPEED_REF"] - t.speed, 0), C["SPEED_REF"] - C["SPEED_MIN"])
+        self.j_fall = C["J_FALL"] + ((slow * C["J_SLOW_K"]) >> 16)
+        self.j_wobble = C["J_WOBBLE"] + ((slow * C["J_SLOW_K"]) >> 17)
 
     def standing_mask(self):
         return sum(1 << i for i, p in enumerate(self.pins) if p.state in (STANDING, WOBBLE))
@@ -303,12 +308,12 @@ class World:
         jit = (((self.lfsr & 0xFF) - 128) * C["JITTER"]) >> 7     # Q14 small-angle
         ux = nx - ((ny * jit) >> 14)
         uy = ny + ((nx * jit) >> 14)
-        if imp >= C["J_FALL"]:
+        if imp >= self.j_fall:
             body.state, body.tilt = TOPPLING, 0
             body.trate = C["TILT_RATE0"] + (imp >> C["TILT_IMP_SHIFT"])
             body.ux, body.uy = ux, uy
             body.vx, body.vy = sat(dvx, 24), sat(dvy, 24)
-        elif imp >= C["J_WOBBLE"]:
+        elif imp >= self.j_wobble:
             body.ux, body.uy = ux, uy
             c = (imp * C["WOBBLE_K"]) >> 8
             if body.state == STANDING:

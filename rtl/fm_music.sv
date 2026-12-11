@@ -1,4 +1,3 @@
-// Strike-Urbana FM music synth (original four-bar score, two-operator FM plus bass).
 // Rewritten by the team from an AI-assisted draft.
 module fm_music #(
     parameter ASSET_DIR = "assets/",

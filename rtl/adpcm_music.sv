@@ -1,5 +1,3 @@
-// Strike-Urbana IMA ADPCM music player: one sample per 12 kHz tick, two block-ROM banks
-// (128 KiB + 8 KiB), predictor and step index restart at each musical loop.
 // Rewritten by the team from an AI-assisted draft.
 module adpcm_music #(
     parameter ASSET_DIR = "assets/",

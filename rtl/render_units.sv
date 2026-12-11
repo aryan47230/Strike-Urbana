@@ -1,6 +1,4 @@
-// AI-assisted Strike-Urbana v2 renderer building blocks.
-// Cite per course policy.
-
+// AI-assisted Strike-Urbana v2 renderer building blocks. Cite per course policy.
 module ell_unit (
     input logic clk,
     input logic [9:0] dx, dy,
@@ -77,7 +75,6 @@ module ell_unit (
     assign in = horizontal_visible;
 
 endmodule
-
 
 (* use_dsp = "yes" *)
 module pin_unit (
@@ -158,7 +155,6 @@ module pin_unit (
     assign d = pixel_vector[1];
 
 endmodule
-
 
 module seq_div #(
     parameter int NW = 44,
@@ -249,7 +245,6 @@ module seq_div #(
              : $signed(visible_result);
 
 endmodule
-
 
 module seq_isqrt (
     input logic clk,

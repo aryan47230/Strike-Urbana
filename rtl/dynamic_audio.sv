@@ -1,4 +1,3 @@
-// Strike-Urbana audio mixer: effects, music ducking, 170 ms echo, volume and PWM output. 12 kHz mono.
 // Rewritten by the team from an AI-assisted draft.
 module dynamic_audio #(
     parameter SAMPLE_CYCLES = 2100,
@@ -168,8 +167,7 @@ module dynamic_audio #(
     function automatic logic signed [9:0] limit_feedback(
         input logic signed [12:0] value
     );
-        // if/else, not case (1'b1): in xsim the case form read every value as
-        // below -512, so the echo memory filled with -512 and the output buzzed.
+
         if (value > 13'sd511)
             limit_feedback = 10'sd511;
         else if (value < -13'sd512)

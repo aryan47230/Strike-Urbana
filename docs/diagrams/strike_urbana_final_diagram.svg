@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1620" height="1150" viewBox="0 0 1620 1150" font-family="Arial, Helvetica, sans-serif">
+<defs>
+ <pattern id="g" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#e8e8e8" stroke-width="1"/></pattern>
+ <marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#222"/></marker>
+ <style>
+  .t{font-size:16px;font-weight:bold;fill:#111;text-anchor:middle}
+  .s{font-size:14px;fill:#333;text-anchor:middle}
+  .l{font-size:13px;fill:#222}
+  .h{font-size:17px;fill:#111}
+  .k{font-size:15px;fill:#222}
+  .w{stroke:#222;stroke-width:1.8;fill:none;marker-end:url(#m)}
+ </style>
+</defs>
+<rect width="1620" height="1150" fill="#fff"/><rect width="1620" height="1150" fill="url(#g)"/>
+<text x="40" y="42" class="h" font-size="22">STRIKE-Urbana: FPGA bowling system (final build)</text>
+<text x="40" y="70" class="h">Everything inside the dashed box is SystemVerilog on the FPGA. No processor.</text>
+<rect x="260" y="110" width="1115" height="900" fill="none" stroke="#555" stroke-width="2" stroke-dasharray="12 7"/>
+<text x="280" y="138" class="h">URBANA BOARD FPGA (Spartan-7 xc7s50)</text>
+<rect x="30" y="180" width="200" height="100" fill="#eeeeee" stroke="#777777" stroke-width="2"/>
+<text x="130.0" y="216.0" class="t">Wii Nunchuk</text>
+<text x="130.0" y="235.0" class="s">accelerometer</text>
+<text x="130.0" y="254.0" class="s">joystick, C/Z buttons</text>
+<rect x="30" y="345" width="200" height="70" fill="#eeeeee" stroke="#777777" stroke-width="2"/>
+<text x="130.0" y="375.5" class="t">Board buttons</text>
+<text x="130.0" y="394.5" class="s">fallback controls</text>
+<rect x="30" y="900" width="200" height="70" fill="#eeeeee" stroke="#777777" stroke-width="2"/>
+<text x="130.0" y="940.0" class="t">100 MHz oscillator</text>
+<rect x="1410" y="630" width="180" height="80" fill="#eeeeee" stroke="#777777" stroke-width="2"/>
+<text x="1500.0" y="675.0" class="t">HDMI monitor</text>
+<rect x="1410" y="875" width="180" height="80" fill="#eeeeee" stroke="#777777" stroke-width="2"/>
+<text x="1500.0" y="910.5" class="t">Speakers</text>
+<text x="1500.0" y="929.5" class="s">audio jack</text>
+<rect x="290" y="180" width="220" height="100" fill="#d9ecee" stroke="#5f9aa0" stroke-width="2"/>
+<text x="400.0" y="216.0" class="t">Nunchuk Reader</text>
+<text x="400.0" y="235.0" class="s">nunchuk_reader</text>
+<text x="400.0" y="254.0" class="s">I²C, ~200 reads/s</text>
+<rect x="550" y="175" width="220" height="110" fill="#d9ecee" stroke="#5f9aa0" stroke-width="2"/>
+<text x="660.0" y="206.5" class="t">Swing Detector</text>
+<text x="660.0" y="225.5" class="s">nunchuk_swing</text>
+<text x="660.0" y="244.5" class="s">acceleration peak → speed</text>
+<text x="660.0" y="263.5" class="s">wrist roll → spin</text>
+<rect x="290" y="345" width="220" height="75" fill="#d9ecee" stroke="#5f9aa0" stroke-width="2"/>
+<text x="400.0" y="378.0" class="t">Button Sync</text>
+<text x="400.0" y="397.0" class="s">accel_display (debounce)</text>
+<rect x="810" y="155" width="240" height="150" fill="#e2f0d9" stroke="#6f9a55" stroke-width="2"/>
+<text x="930.0" y="197.0" class="t">Game Controller</text>
+<text x="930.0" y="216.0" class="s">bowling_game</text>
+<text x="930.0" y="235.0" class="s">menus, stage machine,</text>
+<text x="930.0" y="254.0" class="s">scoring, camera,</text>
+<text x="930.0" y="273.0" class="s">Chaos levels, settings</text>
+<rect x="1100" y="155" width="240" height="150" fill="#e2f0d9" stroke="#6f9a55" stroke-width="2"/>
+<text x="1220.0" y="197.0" class="t">Physics Engine</text>
+<text x="1220.0" y="216.0" class="s">bowling_physics, 240 Hz</text>
+<text x="1220.0" y="235.0" class="s">ball hook, gutters,</text>
+<text x="1220.0" y="254.0" class="s">pin collisions and falls,</text>
+<text x="1220.0" y="273.0" class="s">Chaos walls, ice, jump</text>
+<rect x="810" y="335" width="240" height="100" fill="#e7dcf3" stroke="#8667a8" stroke-width="2"/>
+<text x="930.0" y="361.5" class="t">CPU Opponent</text>
+<text x="930.0" y="380.5" class="s">inside bowling_game</text>
+<text x="930.0" y="399.5" class="s">tries throws in the</text>
+<text x="930.0" y="418.5" class="s">physics engine first</text>
+<rect x="290" y="630" width="200" height="80" fill="#eeeeee" stroke="#777777" stroke-width="2"/>
+<text x="390.0" y="656.0" class="t">VGA Timing</text>
+<text x="390.0" y="675.0" class="s">VGA_controller</text>
+<text x="390.0" y="694.0" class="s">640×480 @ 60 Hz</text>
+<rect x="520" y="620" width="260" height="110" fill="#dbe8f7" stroke="#5b7fa6" stroke-width="2"/>
+<text x="650.0" y="651.5" class="t">HUD Overlay</text>
+<text x="650.0" y="670.5" class="s">bowling_hud</text>
+<text x="650.0" y="689.5" class="s">scoreboard, banners,</text>
+<text x="650.0" y="708.5" class="s">menus, meters, pin map</text>
+<rect x="810" y="620" width="240" height="110" fill="#dbe8f7" stroke="#5b7fa6" stroke-width="2"/>
+<text x="930.0" y="651.5" class="t">3-D Lane Renderer</text>
+<text x="930.0" y="670.5" class="s">bowling_renderer</text>
+<text x="930.0" y="689.5" class="s">draws each pixel as it is</text>
+<text x="930.0" y="708.5" class="s">sent, no frame buffer</text>
+<rect x="810" y="770" width="240" height="70" fill="#dbe8f7" stroke="#5b7fa6" stroke-width="2"/>
+<text x="930.0" y="791.0" class="t">Math Units</text>
+<text x="930.0" y="810.0" class="s">render_units: ellipse,</text>
+<text x="930.0" y="829.0" class="s">divide, square root</text>
+<rect x="1100" y="630" width="240" height="80" fill="#eeeeee" stroke="#777777" stroke-width="2"/>
+<text x="1220.0" y="665.5" class="t">HDMI Encoder</text>
+<text x="1220.0" y="684.5" class="s">hdmi_tx_0 (IP)</text>
+<rect x="290" y="900" width="200" height="80" fill="#eeeeee" stroke="#777777" stroke-width="2"/>
+<text x="390.0" y="916.5" class="t">Clocking Wizard</text>
+<text x="390.0" y="935.5" class="s">clk_wiz_0 (IP)</text>
+<text x="390.0" y="954.5" class="s">25.2 MHz → all logic</text>
+<text x="390.0" y="973.5" class="s">126 MHz → HDMI</text>
+<rect x="520" y="870" width="160" height="90" fill="#fbe3d2" stroke="#c0784a" stroke-width="2"/>
+<text x="600.0" y="901.0" class="t">Sound Effects</text>
+<text x="600.0" y="920.0" class="s">rice_audio</text>
+<text x="600.0" y="939.0" class="s">3 sampled voices</text>
+<rect x="700" y="870" width="160" height="90" fill="#fbe3d2" stroke="#c0784a" stroke-width="2"/>
+<text x="780.0" y="901.0" class="t">FM Music</text>
+<text x="780.0" y="920.0" class="s">fm_music</text>
+<text x="780.0" y="939.0" class="s">original score</text>
+<rect x="880" y="870" width="170" height="90" fill="#fbe3d2" stroke="#c0784a" stroke-width="2"/>
+<text x="965.0" y="901.0" class="t">Recorded Song</text>
+<text x="965.0" y="920.0" class="s">adpcm_music</text>
+<text x="965.0" y="939.0" class="s">ADPCM decoder</text>
+<rect x="1100" y="860" width="240" height="110" fill="#fbe3d2" stroke="#c0784a" stroke-width="2"/>
+<text x="1220.0" y="891.5" class="t">Audio Mixer</text>
+<text x="1220.0" y="910.5" class="s">dynamic_audio</text>
+<text x="1220.0" y="929.5" class="s">ducking, echo, volume</text>
+<text x="1220.0" y="948.5" class="s">→ PWM</text>
+<path d="M230,230 H288" class="w"/>
+<text x="240" y="222" class="l">I²C</text>
+<path d="M510,230 H548" class="w"/>
+<text x="513" y="222" class="l">accel</text>
+<path d="M770,230 H808" class="w"/>
+<text x="774" y="222" class="l">throw</text>
+<path d="M400,280 V320 H870 V307" class="w"/>
+<text x="560" y="314" class="l">stick, C/Z</text>
+<path d="M230,380 H288" class="w"/>
+<path d="M510,382 H790 V280 H808" class="w"/>
+<text x="560" y="376" class="l">buttons</text>
+<path d="M1050,205 H1098" class="w"/>
+<text x="1052" y="197" class="l">start/step</text>
+<path d="M1100,265 H1052" class="w"/>
+<text x="1046" y="285" class="l">pins, events</text>
+<path d="M930,305 V333" class="w" marker-start="url(#m)"/>
+<path d="M1050,385 H1080 V307" class="w"/>
+<text x="1054" y="405" class="l">test throws</text>
+<path d="M1340,230 H1365 V585 H960 V618" class="w"/>
+<text x="1150" y="579" class="l">ball and pin positions</text>
+<path d="M880,435 V600 H650 V618" class="w"/>
+<text x="660" y="594" class="l">score, stage, menus</text>
+<path d="M490,670 H518" class="w"/>
+<text x="492" y="662" class="l">x, y</text>
+<path d="M780,675 H808" class="w"/>
+<text x="782" y="667" class="l">HUD</text>
+<path d="M930,770 V732" class="w" marker-start="url(#m)"/>
+<path d="M1050,670 H1098" class="w"/>
+<text x="1056" y="662" class="l">RGB</text>
+<path d="M1340,670 H1408" class="w"/>
+<text x="1350" y="662" class="l">TMDS</text>
+<path d="M1340,290 H1352 V840 H1300 V858" class="w"/>
+<text x="1150" y="834" class="l">impacts, ball speed, cues</text>
+<path d="M600,960 V990 H1220 V972" class="w"/>
+<path d="M780,960 V990" class="w"/>
+<path d="M965,960 V990" class="w"/>
+<text x="1000" y="1004" class="l">music and effect samples</text>
+<path d="M1340,915 H1408" class="w"/>
+<text x="1350" y="907" class="l">PWM</text>
+<path d="M230,935 H288" class="w"/>
+<text x="40" y="1050" class="h" font-weight="bold">COLOUR KEY</text>
+<rect x="40" y="1068" width="40" height="24" fill="#dbe8f7" stroke="#5b7fa6" stroke-width="2"/>
+<text x="92" y="1085" class="k">Graphics</text>
+<rect x="340" y="1068" width="40" height="24" fill="#e2f0d9" stroke="#6f9a55" stroke-width="2"/>
+<text x="392" y="1085" class="k">Gameplay / physics</text>
+<rect x="640" y="1068" width="40" height="24" fill="#fbe3d2" stroke="#c0784a" stroke-width="2"/>
+<text x="692" y="1085" class="k">Audio</text>
+<rect x="40" y="1108" width="40" height="24" fill="#d9ecee" stroke="#5f9aa0" stroke-width="2"/>
+<text x="92" y="1125" class="k">Input processing</text>
+<rect x="340" y="1108" width="40" height="24" fill="#e7dcf3" stroke="#8667a8" stroke-width="2"/>
+<text x="392" y="1125" class="k">CPU opponent</text>
+<rect x="640" y="1108" width="40" height="24" fill="#eeeeee" stroke="#777777" stroke-width="2"/>
+<text x="692" y="1125" class="k">Hardware, IP, starter code</text>
+</svg>

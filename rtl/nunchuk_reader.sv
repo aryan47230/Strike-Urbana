@@ -1,4 +1,3 @@
-// Strike-Urbana Wii Nunchuk I2C reader. Report format: WiiBrew Nunchuck and Adafruit CircuitPython WiiChuck.
 // Rewritten by the team from an AI-assisted draft.
 module nunchuk_reader #(
     parameter integer QUARTER_CYCLES   = 63,
@@ -208,7 +207,6 @@ module nunchuk_reader #(
 
         end else if (quarter_enable) begin
 
-            // Maintain polling and sample freshness timers.
             if (poll_timer != 0)
                 poll_timer <= poll_timer - 1'b1;
 
@@ -219,7 +217,6 @@ module nunchuk_reader #(
                 stable_count <= 0;
             end
 
-            // Clock stretching takes priority over bus progression.
             if (clock_stretched) begin
 
                 if (stretch_timer < TIMEOUT_TICKS) begin
