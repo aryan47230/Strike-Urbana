@@ -1,6 +1,5 @@
-// AI-assisted diagnostic display for the Strike-Urbana Nunchuk.
-// rev12: the 7-segment accelerometer readout was removed to free LUTs for Chaos mode. The module
-// keeps its ports (and the XDC pins) and still synchronises the play buttons; the displays stay dark.
+// Strike-Urbana button synchroniser (hex displays held dark since rev12).
+// Rewritten by the team from an AI-assisted draft.
 module accel_display #(
     parameter integer SAMPLE_CYCLES = 315000
 ) (
@@ -12,27 +11,23 @@ module accel_display #(
     output wire [7:0] left_segments, right_segments,
     output wire [3:0] left_grid, right_grid
 );
-    (* ASYNC_REG = "TRUE" *) logic [1:0] debug_sync;
-    (* ASYNC_REG = "TRUE" *) logic [2:0] button_meta, button_sync;
 
-    // SW (debug_switch) still mutes the play buttons, as before
-    assign play_buttons = debug_sync[1] ? 2'b00 : button_sync[1:0];
+    (* ASYNC_REG = "TRUE" *) logic [3:0] input_stage;
+    (* ASYNC_REG = "TRUE" *) logic [3:0] stable_stage;
 
     always_ff @(posedge clk) begin
-        if (rst) begin
-            debug_sync <= 0;
-            button_meta <= 0;
-            button_sync <= 0;
-        end else begin
-            debug_sync <= {debug_sync[0], debug_switch};
-            button_meta <= buttons;
-            button_sync <= button_meta;
-        end
+        input_stage  <= rst ? 4'b0000 : {debug_switch, buttons};
+        stable_stage <= rst ? 4'b0000 : input_stage;
     end
 
-    // displays off: the common-anode grid is active low
-    assign left_segments = 8'hFF;
-    assign right_segments = 8'hFF;
-    assign left_grid = 4'b1111;
-    assign right_grid = 4'b1111;
+    assign play_buttons = stable_stage[1:0] 
+                        & {2{~stable_stage[3]}};
+
+    assign {
+        left_segments,
+        right_segments,
+        left_grid,
+        right_grid
+    } = 24'hFFFFFF;
+
 endmodule

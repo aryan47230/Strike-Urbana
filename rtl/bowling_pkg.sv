@@ -70,7 +70,7 @@ package bowling_pkg;
     localparam int ACC_ZERO   = 512;          // Nunchuk 0 g reading, all axes
     localparam int G_NOMINAL  = 207;          // measured |a| at rest in team logs
     localparam int ROLL_CENTER = -7;          // 8-bit angle (256 = 360 deg) of a straight release
-    localparam int ROLL_DEAD   = 7;           // about 10 degrees
+    localparam int ROLL_DEAD   = 14;          // about 20 degrees (rev16: was 10; a loose wrist no longer hooks)
     localparam int ROLL_FULL   = 24;          // ~34 degrees beyond dead zone = full spin (rev9: more sensitive)
     localparam int ROLL_SIGN   = 1;           // flip to -1 if hooks feel reversed
     localparam int ROLL_ABS_SHIFT = 1;        // spin angle = (roll-centre)>>>1 + twist
@@ -87,6 +87,8 @@ package bowling_pkg;
     localparam int LATE_LIMIT  = 200;         // 1 s after the peak with no release: re-arm
     localparam int DROP_MIN_T  = 20;          // 100 ms of grip before a drop can happen
     localparam int STICK_SPIN  = 48;          // joystick bias during grip (accessibility)
+    localparam int STICK_SPIN_ON = 90;        // rev16: stick must be pushed this far (was 40) to add spin
+    localparam int PULL_MAX    = 3;           // rev16: late-release pull cap in aim steps (was 8, ~12 in at the pins)
     // ---------------------------------------------------------------- CPU (aims solved with the golden model)
     localparam int CPU_X0     = 655360;   // 10 in right of centre (board ~10)
     localparam int CPU_SPIN   = 45;          // rev9: halved with the doubled spin strength
@@ -97,7 +99,7 @@ package bowling_pkg;
     localparam int MPH_Q16    = 4806;     // one mph in Q16 in/substep
     localparam int POCKET_X   = 196608;   // 3 in, Hard adapts its line toward this entry
     // ---------------------------------------------------------------- chaos mode (rev12)
-    // 7 levels. Ramps, the second wall slot, moving walls, sand, the second hazard zone and the
+    // Ramps, moving walls, sand, the second hazard zone and the
     // split ball were cut to fit the FPGA: their fields stay in the level record but are always 0.
     // Zones, walls, ramps and pickups sit at y in 16 in units (0 = foul line, 45 = head pin);
     // their x is in 2 in units (signed), half-widths in inches.
@@ -106,7 +108,8 @@ package bowling_pkg;
     localparam int HZ_SLICK = 2;             // reverse oil: the hook pulls the other way
     localparam int HZ_SAND = 3;              // heavy drag
     localparam int HZ_BOOST = 4;             // short strong push forward
-    localparam int DRAG_ICE = -1000;         // negative drag = speed gain (vy*k >> 20 per substep)
+    localparam int HZ_PAD = 5;               // rev16 launch pad: a jump taken here is a super jump
+    localparam int DRAG_ICE = -1800;         // negative drag = speed gain (vy*k >> 20 per substep)
     localparam int DRAG_SAND = 3500;
     localparam int DRAG_BOOST = -8000;
     localparam int HOOK_SLICK = -120;
@@ -133,9 +136,10 @@ package bowling_pkg;
     localparam int PK_HEAVY = 3;
     localparam int PK_SPIN = 4;
     localparam int PK_SPLIT = 5;
-    localparam int BALL_R_BIG = 8192;        // 16 in ball (Q10 radius 8 in): reaches both pins of a baby split
+    localparam int BALL_R_BIG = 6144;        // rev20: 12 in ball (Q10 radius 6 in); 16 in was still too easy
+    localparam int BALL_RQ_BIG = 393216;     // the same radius in Q16 (walls, renderer)
     localparam int RAIL_X = 1081344;         // 16.5 in: ball centre limit with guardrails
-    localparam int RAIL_X_BIG = 835584;      // 12.75 in for the big ball
+    localparam int RAIL_X_BIG = 966656;      // 14.75 in: rail limit for the 12 in big ball
     localparam int RAIL_XN = 376832;         // 5.75 in on the narrow lane
     localparam int K_HEAVY_BALL = 420;       // heavy ball: pins fly harder
     localparam int K_HEAVY_BACK = 30;        // and the ball barely deflects
@@ -158,20 +162,22 @@ package bowling_pkg;
         logic [5:0] ry; logic signed [5:0] rx;   // ramp: end unit (0 = none), centre
         logic [2:0] pk; logic [5:0] py; logic signed [5:0] px;   // pickup kind and place
     } chaos_lvl_t;
-    localparam int N_LEVELS = 7;
+    localparam int N_LEVELS = 6;
     localparam chaos_wall_t NOWALL = '{6'd0, 6'sd0, 5'd0, 1'b0, 1'b0};
+    // rev16: six levels, getting harder. Gutter Alley and Hook Around are replaced by Bank Shot;
+    // Hop Over needs a timed jump from the launch pad; the ice speeds the ball up more.
     function automatic chaos_lvl_t chaos_level(input logic [3:0] n);
         //                kind goal  shots rack  zone A                zone B                  wind  jump iron narrow  walls                                                   ramp          pickup
         case (n)
             4'd0: return '{1'b0, 5'd15, 4'd3, 1'b0, 3'(HZ_NONE), 6'd0, 6'd0, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd0, 1'b0, 1'b0, 1'b0, NOWALL, NOWALL, 6'd0, 6'sd0, 3'(PK_NONE), 6'd0, 6'sd0};   // FIRST ROLL
             4'd1: return '{1'b0, 5'd18, 4'd3, 1'b0, 3'(HZ_ICE), 6'd12, 6'd30, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd0, 1'b0, 1'b0, 1'b0, NOWALL, NOWALL, 6'd0, 6'sd0, 3'(PK_NONE), 6'd0, 6'sd0};   // ICE RINK
-            4'd2: return '{1'b0, 5'd18, 4'd3, 1'b0, 3'(HZ_NONE), 6'd0, 6'd0, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd0, 1'b1, 1'b0, 1'b0,
-                           '{6'd20, 6'sd0, 5'd24, 1'b0, 1'b0}, NOWALL, 6'd0, 6'sd0, 3'(PK_NONE), 6'd0, 6'sd0};                                                                   // HOP OVER
-            4'd3: return '{1'b0, 5'd18, 4'd3, 1'b0, 3'(HZ_NONE), 6'd0, 6'd0, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd2, 1'b0, 1'b0, 1'b1, NOWALL, NOWALL, 6'd0, 6'sd0, 3'(PK_RAILS), 6'd3, 6'sd0};  // GUTTER ALLEY
-            4'd4: return '{1'b0, 5'd15, 4'd3, 1'b0, 3'(HZ_NONE), 6'd0, 6'd0, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd0, 1'b0, 1'b1, 1'b0, NOWALL, NOWALL, 6'd0, 6'sd0, 3'(PK_HEAVY), 6'd8, 6'sd4};  // IRON PINS
-            4'd5: return '{1'b0, 5'd20, 4'd3, 1'b0, 3'(HZ_ICE), 6'd30, 6'd38, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd0, 1'b0, 1'b0, 1'b0,
-                           '{6'd38, 6'sd0, 5'd10, 1'b0, 1'b0}, NOWALL, 6'd0, 6'sd0, 3'(PK_SPIN), 6'd6, -6'sd6};                                                                 // HOOK AROUND
-            default: return '{1'b1, 5'd3, 4'd4, 1'b1, 3'(HZ_NONE), 6'd0, 6'd0, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd0, 1'b0, 1'b0, 1'b0, NOWALL, NOWALL, 6'd0, 6'sd0, 3'(PK_BIG), 6'd8, 6'sd0};     // TWIN PINS
+            4'd2: return '{1'b0, 5'd18, 4'd3, 1'b0, 3'(HZ_PAD), 6'd12, 6'd15, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd0, 1'b1, 1'b0, 1'b0,
+                           '{6'd20, 6'sd0, 5'd24, 1'b1, 1'b0}, NOWALL, 6'd0, 6'sd0, 3'(PK_NONE), 6'd0, 6'sd0};                                                                   // HOP OVER: jump on the pad
+            4'd3: return '{1'b0, 5'd15, 4'd3, 1'b0, 3'(HZ_NONE), 6'd0, 6'd0, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd0, 1'b0, 1'b1, 1'b0, NOWALL, NOWALL, 6'd0, 6'sd0, 3'(PK_HEAVY), 6'd8, 6'sd4};  // IRON PINS
+            // rev20: one tall wall right of centre at ~29 ft; grab the rails, bounce off the left rail into the pins
+            4'd4: return '{1'b0, 5'd12, 4'd3, 1'b0, 3'(HZ_NONE), 6'd0, 6'd0, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd0, 1'b0, 1'b0, 1'b0,
+                           '{6'd22, 6'sd3, 5'd14, 1'b1, 1'b0}, NOWALL, 6'd0, 6'sd0, 3'(PK_RAILS), 6'd10, -6'sd3};                            // BANK SHOT
+            default: return '{1'b1, 5'd2, 4'd4, 1'b1, 3'(HZ_NONE), 6'd0, 6'd0, 3'(HZ_NONE), 6'd0, 6'd0, 3'sd0, 1'b0, 1'b0, 1'b0, NOWALL, NOWALL, 6'd0, 6'sd0, 3'(PK_BIG), 6'd8, 6'sd0};     // TWIN PINS
         endcase
     endfunction
     // split racks for G_CLEAR, by shot (bit i = pin i+1)

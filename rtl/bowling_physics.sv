@@ -53,7 +53,9 @@ module bowling_physics
     output logic [9:0]  standing_mask,
     output logic signed [31:0] entry_x,
     output logic entry_valid,
-    output logic ev_ball_hit, ev_pin_fall, ev_wall      // one-cycle event pulses for audio
+    output logic ev_ball_hit, ev_pin_fall, ev_wall,     // one-cycle event pulses
+    output logic ev_impact,
+    output logic [7:0] impact_strength
 );
     localparam logic [2:0] STANDING = 3'd0, WOBBLE = 3'd1, TOPPLING = 3'd2, DOWN = 3'd3, OFF = 3'd4;
     localparam logic [3:0] BALL = 4'd10;
@@ -164,14 +166,14 @@ module bowling_physics
     wire pu_spin  = picked && pk == 3'(PK_SPIN);
     wire iron_lock = iron && !pu_heavy;        // iron pins only fall to the heavy ball
     wire [13:0] ball_r = pu_big ? 14'(BALL_R_BIG) : 14'(BALL_R);
-    wire signed [31:0] ball_rq = pu_big ? 32'sd524288 : 32'sd278528;      // radius, Q16
+    wire signed [31:0] ball_rq = pu_big ? 32'(BALL_RQ_BIG) : 32'sd278528;      // radius, Q16
     wire signed [31:0] rail_x = narrow ? 32'(RAIL_XN) : pu_big ? 32'(RAIL_X_BIG) : 32'(RAIL_X);
     wire signed [31:0] lane_h = narrow ? 32'(NARROW_HALF) : 32'(LANE_HALF);
     wire signed [31:0] gut_x  = narrow ? 32'(GUTTER_XN) : 32'(GUTTER_X);
-    // rev12 (cut to fit): fixed walls only, and only wall0 is used
+    // fixed walls (rev16: both slots are live again for the Bank Shot level)
     always_comb begin
         wall_x[0] = 32'(wall0.x) <<< 17;
-        wall_x[1] = 32'sd0;
+        wall_x[1] = 32'(wall1.x) <<< 17;
     end
 
     logic signed [15:0] f_p, f_s;
@@ -242,8 +244,9 @@ module bowling_physics
     end
 
     always_ff @(posedge clk) begin
-        ev_ball_hit <= 0; ev_pin_fall <= 0; ev_wall <= 0;
+        ev_ball_hit <= 0; ev_pin_fall <= 0; ev_wall <= 0; ev_impact <= 0;
         if (rst) begin
+            impact_strength<=0;
             st <= ST_IDLE; loaded <= 0; done <= 1; ball_active <= 0; gutter <= 0;
             entry_valid <= 0; entry_x <= 0; spin_q <= 0; lfsr <= 16'hACE1; steps <= 0; quiet <= 0;
             bz <= 0; bvz <= 0; picked <= 0; blocked <= 0; jumped <= 0;
@@ -288,7 +291,7 @@ module bowling_physics
             ST_B2: begin spin_q <= spin_q - 16'(mp >>> 12); st <= ST_B3; end
             ST_B3: begin
                 logic signed [23:0] nvy, nvx, nz, nvz;
-                logic signed [31:0] nbx, nby, wy, rq;
+                logic signed [31:0] nbx, nby, nby0, wy, rq;
                 logic signed [15:0] nsp;
                 logic gnd;
                 nvy = vy[BALL] - 24'(mp >>> 20);
@@ -296,11 +299,12 @@ module bowling_physics
                 nvx = vx[BALL]; nsp = spin_q;
                 nbx = x[BALL] + 32'(vx[BALL]);
                 nby = y[BALL] + 32'(nvy);
+                nby0 = nby;     // rev16 timing: end-of-lane tests use y before any wall push-back
                 rq = ball_rq;
                 if (pu_rails && !gutter && absl(nbx) > rail_x) begin
-                    // guardrail: reflect off the rail, keep 3/4 of the sideways speed, halve the spin
+                    // guardrail: reflect off the rail (rev16: elastic bumper), halve the spin
                     nbx = nbx < 0 ? -(rail_x <<< 1) - nbx : (rail_x <<< 1) - nbx;
-                    nvx = (vx[BALL] >>> 2) - vx[BALL];
+                    nvx = -vx[BALL];
                     nsp = spin_q >>> 1;
                     ev_wall <= 1;
                 end else if (!gutter && absl(nbx) > lane_h) begin
@@ -312,7 +316,8 @@ module bowling_physics
                 nz = bz + bvz; nvz = bvz - 24'(GRAV);
                 if (gnd || nz <= 0) begin nz = 0; nvz = 0; end
                 if (gnd && !jumped && (replaying ? (jrec && steps == jstep) : jump)) begin
-                    nvz = 24'(JUMP_VZ); jumped <= 1; jrec <= 1; jstep <= steps;
+                    // rev16: a jump taken on the launch pad is a super jump (clears a tall wall)
+                    nvz = hz == 3'(HZ_PAD) ? 24'(RAMP_VZ) : 24'(JUMP_VZ); jumped <= 1; jrec <= 1; jstep <= steps;
                 end
                 // wall: a ball lower than the wall bounces back and the shot is over
                 wy = 32'(wall0.y) <<< 20;
@@ -323,16 +328,26 @@ module bowling_physics
                     nby = wy - rq; nvy = -(nvy >>> 2); nvx = nvx >>> 1; nsp = 0;
                     ev_wall <= 1;
                 end
+                wy = 32'(wall1.y) <<< 20;
+                if (wall1.y != 0 && !blocked && nvy > 0 && y[BALL] + rq < wy && nby + rq >= wy &&
+                    absl(nbx - wall_x[1]) < (32'(wall1.hw) <<< 16) + rq &&
+                    32'(bz) < (wall1.tall ? 32'(WALL_TALL) : 32'(WALL_LOW))) begin
+                    blocked <= 1; blk_lim <= wy - BLOCK_BACK;
+                    nby = wy - rq; nvy = -(nvy >>> 2); nvx = nvx >>> 1; nsp = 0;
+                    ev_wall <= 1;
+                end
                 // power-up pickup
-                if (pk != 0 && !picked && y[BALL] < (32'(pk_y) <<< 20) && nby >= (32'(pk_y) <<< 20) &&
+                if (pk != 0 && !picked && y[BALL] < (32'(pk_y) <<< 20) && nby0 >= (32'(pk_y) <<< 20) &&
                     absl(nbx - (32'(pk_x) <<< 17)) < PK_R) begin
                     picked <= 1;
                 end
                 vy[BALL] <= nvy; vx[BALL] <= nvx; spin_q <= nsp; bz <= nz; bvz <= nvz;
                 x[BALL] <= nbx; y[BALL] <= nby;
-                if (!entry_valid && nby >= PIN_Y0) begin entry_valid <= 1; entry_x <= nbx; end
-                if (nby > DECK_END) ball_active <= 0;
-                if (blocked && nby < blk_lim) ball_active <= 0;
+                // a wall hit leaves the ball short of the pins and only happens while !blocked,
+                // so testing nby0 gives the same result as the pushed-back y (shorter path)
+                if (!entry_valid && nby0 >= PIN_Y0) begin entry_valid <= 1; entry_x <= nbx; end
+                if (nby0 > DECK_END) ball_active <= 0;
+                if (blocked && nby0 < blk_lim) ball_active <= 0;
                 pi <= 0; st <= ST_P0;
             end
 
@@ -523,6 +538,10 @@ module bowling_physics
                 logic signed [47:0] v;
                 v = (acc + 48'(mp)) >>> 14;
                 vn <= 22'(v);
+                if(v < -48'sd128) begin
+                    ev_impact<=1;
+                    impact_strength<=v < -48'sd8160 ? 8'd255 : 8'((-v)>>>5);
+                end
                 st <= v < 0 ? Q15 : Q20;
             end
             Q15: begin iP <= 23'(mp >>> 8); st <= Q16; end

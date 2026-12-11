@@ -93,9 +93,9 @@ class Swing:
             if ex > C["MOVE_EX"] or (ch > C["MOVE_CHORD2"] and abs(ex) < 62):
                 self.moved = True
             if self.state == 1:
-                if stick < -40:
+                if stick < -C["STICK_SPIN_ON"]:
                     self.bias = C["STICK_SPIN"]
-                elif stick > 40:
+                elif stick > C["STICK_SPIN_ON"]:
                     self.bias = -C["STICK_SPIN"]
             fwd_before = self.fwd
             self.fwd = min(3, self.fwd + 1) if ex >= C["FWD_ON"] else 0
@@ -139,13 +139,13 @@ class Swing:
         elif late:
             quality = 2
             s = s - ((s >> 8) * late)
-            pull = -min(late >> 3, 8)
+            pull = -min(late >> 3, C["PULL_MAX"])
         s = max(s, C["SPEED_MIN"])
         ang = (s8(roll_rel - C["ROLL_CENTER"]) >> C["ROLL_ABS_SHIFT"]) + s8(roll_rel - self.roll_fwd)
         if C["ROLL_SIGN"] < 0:
             ang = -ang
         m = abs(ang)
-        sc = 0 if m <= C["ROLL_DEAD"] else min(127, ((m - C["ROLL_DEAD"]) * 127) >> 5)
+        sc = 0 if m <= C["ROLL_DEAD"] else min(127, ((m - C["ROLL_DEAD"]) * 169) >> 5)
         spin = (-sc if ang < 0 else sc) + self.bias
         spin = max(-127, min(127, spin)) if self.win else self.bias
         return ("throw", s, spin, pull, quality, power_of(s), roll_rel, self.roll_fwd, self.peak, self.sat)

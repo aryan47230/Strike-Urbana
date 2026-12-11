@@ -1,4 +1,7 @@
 // AI-assisted Strike-Urbana v2 swing detector (rewrite). Cite per course policy.
+// Rewritten by hand by the team: absv, the stick decode, the multiplier select, speed_of, power_of,
+// roll_live_next, the speed and spin mapping, the saturating counters, clamp_spin and the release step
+// (E_REL_DONE). Everything else in this file is AI-assisted.
 //
 // Wii-style control: hold Z (grip), swing back, swing forward, let go of Z.
 // No C button and no "learn the forward axis" calibration.
@@ -75,23 +78,68 @@ module nunchuk_swing
     logic signed [21:0] mul_p;
     assign mul_p = mul_a * mul_b;
 
-    function automatic logic [10:0] absv(input logic signed [10:0] v);
-        return v < 0 ? 11'(-v) : 11'(v);
+    function automatic logic [10:0] absv(
+        input logic signed [10:0] v
+    );
+        logic [10:0] mask;
+
+        mask = {11{v[10]}};
+
+        return (11'(v) ^ mask) + 11'(v[10]);
     endfunction
 
-    assign stick = $signed({1'b0, joy_x}) - 9'sd128 > 9'sd127 ? 8'sd127 : 8'($signed({1'b0, joy_x}) - 9'sd128);
+
+    assign stick = $signed(joy_x ^ 8'h80);
+
 
     always_comb begin
-        mul_a = cx; mul_b = cx;
+        mul_a = cx;
+
         case (eng)
-            E_SQ1: begin mul_a = cy; mul_b = cy; end
-            E_SQ2: begin mul_a = cz; mul_b = cz; end
-            E_CH0: begin mul_a = cx - gx0; mul_b = cx - gx0; end
-            E_CH1: begin mul_a = cy - gy0; mul_b = cy - gy0; end
-            E_CH2: begin mul_a = cz - gz0; mul_b = cz - gz0; end
+            E_SQ1: mul_a = cy;
+            E_SQ2: mul_a = cz;
+            E_CH0: mul_a = cx - gx0;
+            E_CH1: mul_a = cy - gy0;
+            E_CH2: mul_a = cz - gz0;
             default: ;
         endcase
+
+        mul_b = mul_a;
     end
+
+
+    function automatic logic [7:0] increment8(
+        input logic [7:0] value
+    );
+        return value + 8'(!(&value));
+    endfunction
+
+
+    function automatic logic [3:0] increment4(
+        input logic [3:0] value
+    );
+        return value + 4'(!(&value));
+    endfunction
+
+
+    function automatic logic [1:0] increment2(
+        input logic [1:0] value
+    );
+        return value + 2'(!(&value));
+    endfunction
+
+
+    function automatic logic signed [7:0] clamp_spin(
+        input logic signed [9:0] value
+    );
+        if (value > 127)
+            return 8'sd127;
+
+        if (value < -127)
+            return -8'sd127;
+
+        return value[7:0];
+    endfunction
 
     // speed mapping helpers (combinational, used in E_REL_DONE)
     logic [16:0] spd_base;
@@ -102,21 +150,54 @@ module nunchuk_swing
     logic signed [9:0] spin_sum;
     logic [7:0] late_n;
     always_comb begin
-        spd_calc = 21'(SPEED_MIN);
-        if (sq_r > 21'(SPEED_S_LO)) spd_calc = spd_calc + 21'((sq_r - 21'(SPEED_S_LO)) * SPEED_K);
-        spd_calc = spd_calc + 21'((sat_cnt > 10 ? 4'd10 : sat_cnt) * SAT_BONUS);
-        if (spd_calc > 21'(SPEED_MAX)) spd_calc = 21'(SPEED_MAX);
-        spd_base = 17'(spd_calc);
-        late_n = since_peak > 8'(PERFECT_WIN) ? since_peak - 8'(PERFECT_WIN) : 8'd0;
-        if (late_n > 64) late_n = 64;
-        // roll: absolute (relative to a straight release) plus doorknob twist
-        spin_ang = 11'(($signed(8'(roll_rel - 8'(ROLL_CENTER)))) >>> ROLL_ABS_SHIFT) +
-                   11'($signed(8'(roll_rel - roll_fwd)));
-        if (ROLL_SIGN < 0) spin_ang = -spin_ang;
+        logic signed [7:0] absolute_roll;
+        logic signed [7:0] relative_roll;
+        logic signed [9:0] signed_spin;
+        logic [17:0] roll_excess;
+
+        spd_base = speed_of(sq_r, sat_cnt);
+        spd_calc = 21'(spd_base);
+
+        late_n = 0;
+
+        if (since_peak > 8'(PERFECT_WIN))
+            late_n = since_peak - 8'(PERFECT_WIN);
+
+        if (late_n > 64)
+            late_n = 64;
+
+        absolute_roll = 8'(roll_rel - 8'(ROLL_CENTER));
+        relative_roll = 8'(roll_rel - roll_fwd);
+
+        spin_ang = 11'(absolute_roll >>> ROLL_ABS_SHIFT)
+                 + 11'(relative_roll);
+
+        if (ROLL_SIGN < 0)
+            spin_ang = -spin_ang;
+
         spin_mag = absv(spin_ang);
-        spin_scaled = spin_mag <= 11'(ROLL_DEAD) ? 18'd0 : 18'((spin_mag - 11'(ROLL_DEAD)) * 169) >> 5;   // 127/ROLL_FULL(24)
-        if (spin_scaled > 127) spin_scaled = 127;
-        spin_sum = (spin_ang < 0 ? -10'(spin_scaled) : 10'(spin_scaled)) + 10'(stick_bias);
+
+        roll_excess = 0;
+
+        if (spin_mag > 11'(ROLL_DEAD))
+            roll_excess = 18'(spin_mag - 11'(ROLL_DEAD));
+
+        spin_scaled = (
+              (roll_excess << 7)
+            + (roll_excess << 5)
+            + (roll_excess << 3)
+            + roll_excess
+        ) >> 5;
+
+        if (spin_scaled > 127)
+            spin_scaled = 127;
+
+        signed_spin = 10'(spin_scaled);
+
+        if (spin_ang < 0)
+            signed_spin = -signed_spin;
+
+        spin_sum = signed_spin + 10'(stick_bias);
     end
 
     always_ff @(posedge clk) begin
@@ -223,17 +304,17 @@ module nunchuk_swing
                     end
                 end
                 S_GRIP, S_FWD: begin
-                    if (t_grip != 8'hFF) t_grip <= t_grip + 1'b1;
+                    t_grip <= increment8(t_grip);
                     if (ex > $signed(11'(MOVE_EX)) ||
                         (chord2 > 21'(MOVE_CHORD2) && absv(ex) < 62)) moved <= 1;
                     if (swing_state == S_GRIP) begin
                         // optional accessibility spin bias: stick left/right while gripping
-                        if (stick < -8'sd40) stick_bias <= 8'(STICK_SPIN);
-                        else if (stick > 8'sd40) stick_bias <= -8'(STICK_SPIN);
+                        if (stick < -8'(STICK_SPIN_ON)) stick_bias <= 8'(STICK_SPIN);
+                        else if (stick > 8'(STICK_SPIN_ON)) stick_bias <= -8'(STICK_SPIN);
                     end
                     // forward surge (the bottom of the arc)
                     if (ex >= $signed(11'(FWD_ON))) begin
-                        if (fwd_cnt != 2'd3) fwd_cnt <= fwd_cnt + 1'b1;
+                        fwd_cnt <= increment2(fwd_cnt);
                     end else fwd_cnt <= 0;
                     if (swing_state == S_GRIP && ex >= $signed(11'(FWD_ON)) && fwd_cnt >= 2'(FWD_SAMPLES - 1)) begin
                         swing_state <= S_FWD;
@@ -242,9 +323,9 @@ module nunchuk_swing
                     end
                     if (swing_state == S_FWD || (ex >= $signed(11'(FWD_ON)))) begin
                         if (ex > peak_ex) begin peak_ex <= ex; since_peak <= 0; end
-                        else if (since_peak != 8'hFF) since_peak <= since_peak + 1'b1;
+                        else since_peak <= increment8(since_peak);
                         if (absv(cx) >= SAT_LEVEL || absv(cy) >= SAT_LEVEL || absv(cz) >= SAT_LEVEL)
-                            if (sat_cnt != 4'hF) sat_cnt <= sat_cnt + 1'b1;
+                            sat_cnt <= increment4(sat_cnt);
                     end
                     // roll window: last 8 loaded samples
                     if (ex >= $signed(11'(ROLL_GATE))) begin
@@ -301,22 +382,58 @@ module nunchuk_swing
                 end
             end
             E_REL_DONE: begin
-                logic [16:0] s;
-                s = spd_base;
-                quality <= 0; pull <= 0;
-                if (since_peak == 0 && ex > ex_last + 11'sd8) begin
-                    quality <= 1;                              // still accelerating: early, lofted
-                    s = s - (s >> 4);
-                end else if (late_n != 0) begin
-                    quality <= 2;                              // late: weaker and pulled
-                    s = 17'(s - 17'((s >> 8) * late_n));
-                    pull <= -8'((late_n >> 3) > 8 ? 8 : (late_n >> 3));
-                end
-                if (s < 17'(SPEED_MIN)) s = 17'(SPEED_MIN);
-                speed <= s;
-                power <= power_of(s);
-                spin <= win_n == 0 ? stick_bias :
-                        spin_sum > 127 ? 8'sd127 : spin_sum < -127 ? -8'sd127 : 8'(spin_sum);
+                logic [16:0] final_speed;
+                logic [16:0] reduction;
+                logic [7:0] pull_amount;
+                logic early_release;
+                logic late_release;
+
+                early_release =
+                    since_peak == 0 &&
+                    ex > ex_last + 11'sd8;
+
+                late_release =
+                    !early_release && late_n != 0;
+
+                reduction = 0;
+                pull_amount = 0;
+
+                quality <= 0;
+                pull <= 0;
+
+                case ({early_release, late_release})
+                    2'b10: begin
+                        reduction = spd_base >> 4;
+                        quality <= 1;
+                    end
+
+                    2'b01: begin
+                        reduction = 17'((spd_base >> 8) * late_n);
+                        quality <= 2;
+
+                        pull_amount = late_n >> 3;
+
+                        if (pull_amount > PULL_MAX)
+                            pull_amount = 8'(PULL_MAX);
+
+                        pull <= -8'(pull_amount);
+                    end
+
+                    default: ;
+                endcase
+
+                final_speed = spd_base - reduction;
+
+                if (final_speed < 17'(SPEED_MIN))
+                    final_speed = 17'(SPEED_MIN);
+
+                speed <= final_speed;
+                power <= power_of(final_speed);
+
+                spin <= win_n == 0
+                      ? stick_bias
+                      : clamp_spin(spin_sum);
+
                 throw_pulse <= 1;
                 eng <= E_IDLE;
             end
@@ -326,20 +443,57 @@ module nunchuk_swing
     end
 
     // The live roll register updates in the same cycle the forward state is entered.
-    function automatic logic signed [7:0] roll_live_next(input logic signed [12:0] a);
-        return 8'(a >>> 4);
+    function automatic logic signed [7:0] roll_live_next(
+        input logic signed [12:0] a
+    );
+        return a[11:4];
     endfunction
-    function automatic logic [16:0] speed_of(input logic [20:0] r, input logic [3:0] sat);
-        logic [20:0] v;
-        v = 21'(SPEED_MIN);
-        if (r > 21'(SPEED_S_LO)) v = v + 21'((r - 21'(SPEED_S_LO)) * SPEED_K);
-        v = v + 21'((sat > 10 ? 4'd10 : sat) * SAT_BONUS);
-        if (v > 21'(SPEED_MAX)) v = 21'(SPEED_MAX);
-        return 17'(v);
+
+
+    function automatic logic [16:0] speed_of(
+        input logic [20:0] r,
+        input logic [3:0] sat
+    );
+        logic [20:0] excess;
+        logic [3:0] clipped_sat;
+        logic [20:0] velocity;
+
+        excess = 0;
+        clipped_sat = sat;
+
+        if (r > 21'(SPEED_S_LO))
+            excess = r - 21'(SPEED_S_LO);
+
+        if (sat > 10)
+            clipped_sat = 10;
+
+        velocity = 21'(SPEED_MIN)
+                 + 21'(excess * SPEED_K)
+                 + 21'(clipped_sat * SAT_BONUS);
+
+        return velocity > 21'(SPEED_MAX)
+             ? 17'(SPEED_MAX)
+             : 17'(velocity);
     endfunction
-    function automatic logic [5:0] power_of(input logic [16:0] s);
-        logic [21:0] p;
-        p = (22'(s - 17'(SPEED_MIN)) * 21) >> 14;
-        return p > 63 ? 6'd63 : 6'(p);
+
+
+    function automatic logic [5:0] power_of(
+        input logic [16:0] s
+    );
+        logic [21:0] offset;
+        logic [21:0] scaled;
+
+        offset = 22'(s - 17'(SPEED_MIN));
+
+        scaled = (offset << 4)
+               + (offset << 2)
+               + offset;
+
+        scaled = scaled >> 14;
+
+        if (scaled > 63)
+            return 6'd63;
+
+        return scaled[5:0];
     endfunction
 endmodule

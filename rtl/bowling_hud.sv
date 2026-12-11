@@ -1,4 +1,6 @@
 // AI-assisted Strike-Urbana v2 HUD overlay. Cite per course policy.
+// Rewritten by hand by the team: gid, ch20, dig, lvl2, bcd7, goal_ch, icon_pal, the scoreboard frame-column decode,
+// the power and spin meters, the pin map and the output delay. Everything else in this file is AI-assisted.
 // Text layers from the 8x12 font ROM: a small 8x16 grid (scoreboard, chaos panel, info line),
 // a 2x 16x32 grid (card names, options, level cards) and a 4x title / banner layer, plus
 // power/spin meters, a pin map, 16x16 icons (hearts, power-ups, stars) and the mode cards.
@@ -8,7 +10,7 @@
 // built from simulated frames by assets/make_mode_cards.py).
 // Output is valid four clocks after draw_x/draw_y (matches bowling_renderer).
 module bowling_hud #(
-    parameter ASSET_DIR = "C:/Users/aryan/ECE385Final/assets/"
+    parameter ASSET_DIR = "assets/"
 ) (
     input  logic clk,
     input  logic [9:0] draw_x, draw_y,
@@ -44,6 +46,11 @@ module bowling_hud #(
     input  logic jump_en, jumped,
     input  logic lend_ok, chaos_win,
     input  logic [1:0] stars,
+    input  logic [11:0] level_stars,             // rev16: best stars per Chaos level (menu)
+    input  logic quit_open, quit_sel,            // rev16b quit popup
+    input  logic [1:0] set_row, bright,          // rev16b settings screen
+    input  logic [2:0] volume,
+    input  logic music_on, sfx_on,
     input  logic [1:0] goal_kind,
     input  logic [6:0] goal,
     input  logic [3:0] shots,
@@ -52,12 +59,12 @@ module bowling_hud #(
     output logic [11:0] hud_rgb
 );
     localparam logic [3:0] MENU = 0, SETUP = 1, ROLL = 2, RESULT = 3, REPLAY = 4, DROP = 5,
-                           SWEEP = 6, OVER = 7, THINK = 8, LINTRO = 9, LEND = 10;
+                           SWEEP = 6, OVER = 7, THINK = 8, LINTRO = 9, LEND = 10, SETTINGS = 11;
     // text ROM line numbers (assets/make_hud_assets.py)
     localparam logic [5:0] T_MENU = 1, T_NONUN = 2, T_SWING = 3, T_AIM = 4, T_THINK = 5, T_REPLAY = 6,
                            T_OVER = 7, T_DROP = 8, T_LSTART = 9, T_LCONT = 10, T_LNAME = 12,
                            T_HINT = 22, T_PU = 32, T_GOAL = 38, T_MODE = 40, T_MDESC = 44, T_CPU = 48,
-                           T_START = 51, T_TEN = 52, T_LNAMEC = 54;
+                           T_START = 51, T_TEN = 52, T_LNAMEC = 54, T_SETFOOT = 11, T_QFOOT = 53;
 
     logic [7:0] glyph [0:539];
     initial $readmemh({ASSET_DIR, "glyph.mem"}, glyph);
@@ -70,45 +77,146 @@ module bowling_hud #(
     logic [11:0] TPAL [0:63];
     initial $readmemh({ASSET_DIR, "hud_thumb_pal.mem"}, TPAL);
 
-    function automatic logic [5:0] gid(input logic [7:0] c);
-        if (c >= "0" && c <= "9") return 6'(c - "0");
-        if (c >= "A" && c <= "Z") return 6'(c - "A" + 8'd10);
-        case (c)
-            "-": return 6'd37; "!": return 6'd38; "/": return 6'd39; ".": return 6'd40;
-            ":": return 6'd41; ">": return 6'd42; "<": return 6'd43; "+": return 6'd44;
-            default: return 6'd36;
+    function automatic logic [5:0] gid(
+        input logic [7:0] c
+    );
+        logic [5:0] index;
+
+        index = 6'd36;
+
+        case (c[7:4])
+            4'h3: begin
+                if (c[3:0] <= 9)
+                    index = 6'(c[3:0]);
+            end
+
+            4'h4, 4'h5: begin
+                if (c >= 8'h41 && c <= 8'h5A)
+                    index = 6'(c - 8'h37);
+            end
+
+            default: ;
         endcase
+
+        case (c)
+            8'h2D: index = 37;
+            8'h21: index = 38;
+            8'h2F: index = 39;
+            8'h2E: index = 40;
+            8'h3A: index = 41;
+            8'h3E: index = 42;
+            8'h3C: index = 43;
+            8'h2B: index = 44;
+            default: ;
+        endcase
+
+        return index;
     endfunction
-    // character i (0-based) of a 20-character string
-    function automatic logic [7:0] ch20(input logic [159:0] s, input logic [4:0] i);
-        return i < 20 ? s[8*(19 - i) +: 8] : " ";
+
+
+    function automatic logic [7:0] ch20(
+        input logic [159:0] s,
+        input logic [4:0] i
+    );
+        logic [159:0] shifted;
+
+        shifted = s << (8 * i);
+
+        if (i >= 20)
+            return 8'h20;
+
+        return shifted[159:152];
     endfunction
-    function automatic logic [7:0] dig(input logic [3:0] d);
-        return 8'("0") + {4'd0, d};
+
+
+    function automatic logic [7:0] dig(
+        input logic [3:0] d
+    );
+        return {4'h3, d};
     endfunction
-    function automatic logic [15:0] lvl2(input logic [3:0] l);       // level number, two characters
-        return l >= 4'd9 ? "10" : {dig(l + 4'd1), " "};
+
+
+    function automatic logic [15:0] lvl2(
+        input logic [3:0] l
+    );
+        logic [7:0] first_char;
+        logic [7:0] second_char;
+
+        first_char = dig(l + 4'd1);
+        second_char = 8'h20;
+
+        if (l >= 9) begin
+            first_char = 8'h31;
+            second_char = 8'h30;
+        end
+
+        return {first_char, second_char};
     endfunction
-    function automatic logic [11:0] bcd7(input logic [6:0] v);       // hundreds, tens, ones
-        logic [3:0] h, t; logic [6:0] r;
-        h = v >= 100 ? 4'd1 : 4'd0;
-        r = v >= 100 ? v - 7'd100 : v;
-        t = r >= 90 ? 9 : r >= 80 ? 8 : r >= 70 ? 7 : r >= 60 ? 6 : r >= 50 ? 5 :
-            r >= 40 ? 4 : r >= 30 ? 3 : r >= 20 ? 2 : r >= 10 ? 1 : 0;
-        return {h, t, 4'(r - 7'(t) * 7'd10)};
+
+
+    function automatic logic [11:0] bcd7(
+        input logic [6:0] v
+    );
+        logic [11:0] result;
+
+        result = 12'd0;
+
+        for (int bit_index = 6; bit_index >= 0; bit_index--) begin
+
+            for (int digit_index = 0; digit_index < 3; digit_index++) begin
+
+                if (result[digit_index*4 +: 4] >= 5)
+                    result[digit_index*4 +: 4] =
+                        result[digit_index*4 +: 4] + 4'd3;
+
+            end
+
+            result = {result[10:0], v[bit_index]};
+
+        end
+
+        return result;
     endfunction
-    // goal sentence digits (T_GOAL + kind): returns {dynamic, character}
-    function automatic logic [8:0] goal_ch(input logic [5:0] col);
-        logic [11:0] g;
-        g = bcd7(goal);
-        if (!goal_kind[0])
+
+
+    function automatic logic [8:0] goal_ch(
+        input logic [5:0] col
+    );
+        logic [11:0] digits;
+        logic [5:0] shot_column;
+        logic [8:0] character;
+
+        digits = bcd7(goal);
+        character = 9'd0;
+
+        shot_column = goal_kind[0] ? 6'd12 : 6'd13;
+
+        if (col == shot_column)
+            character = {1'b1, dig(shots)};
+
+        else if (goal_kind[0]) begin
+            if (col == 7)
+                character = {1'b1, dig(digits[3:0])};
+        end
+
+        else begin
             case (col)
-                6'd7: return {1'b1, g[7:4] != 0 ? dig(g[7:4]) : " "};
-                6'd8: return {1'b1, dig(g[3:0])};
-                6'd13: return {1'b1, dig(shots)};
-                default: return 9'd0;
+                6'd7: character = {
+                    1'b1,
+                    digits[7:4] == 0
+                        ? 8'h20
+                        : dig(digits[7:4])
+                };
+
+                6'd8: character = {
+                    1'b1, dig(digits[3:0])
+                };
+
+                default: ;
             endcase
-        else return col == 6'd7 ? {1'b1, dig(g[3:0])} : col == 6'd12 ? {1'b1, dig(shots)} : 9'd0;
+        end
+
+        return character;
     endfunction
 
     wire cpanel = chaos && stage != MENU;
@@ -132,8 +240,16 @@ module bowling_hud #(
         logic [3:0] f, sub;
         sch = " "; scol = 12'hFFF; spanel = 0; stint = 0; s_rom = 0; s_line = 0; s_col = 0;
         // frame column decode: cols 1..6 names, frame f at cols 8+7f .. 14+7f
-        k = cx - 7'd8; f = 4'd15; sub = 0;
-        if (cx >= 8 && cx < 78) begin f = 4'(k / 7); sub = 4'(k % 7); end
+        k = cx - 7'd8;
+        f = 4'd15;
+        sub = 4'd0;
+
+        for (int j = 0; j < 10; j++) begin
+            if (cx >= 8 + 7*j && cx < 15 + 7*j) begin
+                f = 4'(j);
+                sub = 4'(cx - (8 + 7*j));
+            end
+        end
         if (show_sb && ry < 5'(sb_rows)) begin
             spanel = 1;
             // score card: navy header, name tabs (gold = bowler up), white frame boxes,
@@ -225,7 +341,7 @@ module bowling_hud #(
                     scol = picked ? 12'hFD3 : 12'h99A;
                 end else if (jump_en && cx >= 22 && cx < 34) begin
                     logic [95:0] jl;
-                    jl = jumped ? " JUMP USED  " : nunchuk_valid ? " C TO JUMP  " : "BTN1 TO JUMP";
+                    jl = jumped ? " JUMP USED  " : nunchuk_valid ? " Z TO JUMP  " : "BTN1 TO JUMP";
                     sch = jl[8*(12 - (cx - 22)) - 1 -: 8]; scol = jumped ? 12'h99A : 12'h8EF;
                 end else if (wind != 0 && cx >= 40 && cx < 48) begin
                     logic [63:0] wl;
@@ -242,7 +358,9 @@ module bowling_hud #(
             s_rom = 1; s_line = T_HINT + 6'(clevel); s_col = 6'(cx - 7'd20); scol = 12'hBCE;
         end
         if (ry == 5'd23 && stage == MENU && cx >= 20 && cx < 60) begin
-            s_rom = 1; s_line = T_MDESC + 6'(mode); s_col = 6'(cx - 7'd20); scol = 12'hBCE;
+            s_rom = 1; s_col = 6'(cx - 7'd20); scol = 12'hBCE;
+            // Chaos: describe the selected start level (lines 28..31 and 60..61)
+            s_line = mode != 2'd3 ? T_MDESC + 6'(mode) : chaos_start < 4 ? 6'd28 + 6'(chaos_start) : 6'd56 + 6'(chaos_start);
         end
         // info line (row 28)
         if (ry == 5'd28) begin
@@ -252,6 +370,7 @@ module bowling_hud #(
             il = 0;
             case (stage)
                 MENU:   il = T_MENU;
+                SETTINGS: il = T_SETFOOT;
                 SETUP:  il = cpu_turn ? 6'd0 : !nunchuk_valid ? T_NONUN :
                              sw_state != 0 ? T_SWING : T_AIM;
                 THINK:  il = T_THINK;
@@ -265,7 +384,10 @@ module bowling_hud #(
             // the centred prompts (level cards) use the middle 40 columns
             if (il == T_LSTART || il == T_LCONT) begin
                 if (cx >= 20 && cx < 60) begin s_rom = 1; s_line = il; s_col = 6'(cx - 7'd20); end
-            end else if (cx < 40) begin s_rom = 1; s_line = il; s_col = 6'(cx); end
+            end else if (cx < (stage == MENU || stage == SETUP ? 7'd60 : 7'd40)) begin s_rom = 1; s_line = il; s_col = 6'(cx); end
+            if (quit_open) begin
+                s_rom = cx < 40; s_line = T_QFOOT; s_col = 6'(cx); sch = " ";
+            end
             if (stage == ROLL || stage == RESULT) begin
                 logic [159:0] a, b;
                 a = {"SPEED ", dig(4'(last_mph10 / 100)), dig(4'((last_mph10 / 10) % 10)), ".",
@@ -311,6 +433,16 @@ module bowling_hud #(
                 if (mode == 2'd3 && bc == 6'd16) begin b_rom = 0; btxt = cs2[15:8]; end
                 if (mode == 2'd3 && bc == 6'd17) begin b_rom = 0; btxt = cs2[7:0]; end
             end
+        end else if (stage == SETTINGS && (by == 4'd4 || by == 4'd6 || by == 4'd8 || by == 4'd10)) begin
+            logic [1:0] k;
+            logic [23:0] v3;
+            k = 2'((by - 4'd4) >> 1);
+            v3 = k == 2'd0 ? {" ", dig({2'd0, bright} + 4'd1), " "} : k == 2'd1 ? {" ", dig({1'd0, volume}), " "} :
+                 k == 2'd2 ? (music_on ? " ON" : "OFF") : (sfx_on ? " ON" : "OFF");
+            line = k == 2'd0 ? {"BRIGHTNESS     <", v3, ">"} : k == 2'd1 ? {"VOLUME         <", v3, ">"} :
+                   k == 2'd2 ? {"MUSIC          <", v3, ">"} : {"SOUND EFFECTS  <", v3, ">"};
+            use_line = 1; c0 = 10;
+            bcol = k == set_row ? (anim[4] ? 12'hFE6 : 12'hFC3) : 12'hBBC;
         end else if (stage == REPLAY && by == 4'd1 && anim[5]) begin
             line = "REPLAY              "; c0 = 1; bcol = 12'hF33; use_line = 1;
         end else if (stage == LINTRO) begin
@@ -326,6 +458,15 @@ module bowling_hud #(
                    lives <= 1 ? "    OUT OF LIVES    " : {"    LIVES LEFT ", dig({2'b0, lives} - 4'd1), "    "};
         end else if (pk_pop && by == 4'd3) begin
             b_rom = 1; b_line = T_PU + 6'(pk); bcol = pk_t[2] ? 12'hFFF : 12'hFD3;
+        end
+        if (quit_open) begin                                 // quit popup overrides the 2x layer
+            b_rom = 0; use_line = 0; btxt = " "; c0 = 10;
+            if (by == 4'd6) begin line = "     EXIT GAME      "; use_line = 1; bcol = 12'hFFF; end
+            else if (by == 4'd8) begin
+                line = quit_sel ? "   > YES <    NO    " : "     YES    > NO <  ";
+                use_line = 1;
+                bcol = (bx < 6'd20) == quit_sel ? (anim[3] ? 12'hFE6 : 12'hFC3) : 12'h99A;
+            end
         end
         b_col = bx - c0;
         if (use_line) btxt = ch20(line, 5'(bx - c0));
@@ -375,6 +516,7 @@ module bowling_hud #(
         end
         ra = anim;
         if (stage == MENU) begin ql = "   STRIKE  URBANA   "; y0 = 10'd40; qon = 1; end
+        else if (stage == SETTINGS) begin ql = "      SETTINGS      "; y0 = 10'd40; qon = 1; end
         else if (stage == OVER) begin
             ql = chaos && chaos_win ? "    CHAOS MASTER    " : "     GAME  OVER     "; qon = 1; rib = 1;
         end else if (stage == LINTRO) begin
@@ -395,6 +537,7 @@ module bowling_hud #(
         if (draw_y < y0 || ry4 >= 10'd48) qon = 0;
         qch = ch20(ql, 5'(draw_x >> 5));
         if (qch == " ") qon = 0;
+        if (quit_open) begin qon = 0; rib = 0; rib_edge = 0; end
     end
 
     // ------------------------------------------------------------ icons (hearts, power-ups, stars)
@@ -414,6 +557,17 @@ module bowling_hud #(
         if (cpanel && draw_y >= 32 && draw_y < 48 && draw_x >= 8 && draw_x < 24 && pk != 0) begin
             ic_on = 1; ic_id = 4'(pk) + 4'd1; ic_x = 4'(draw_x - 10'd8);
         end
+        if (stage == MENU && mode == 2'd3 && draw_y >= 424 && draw_y < 440 && draw_x >= 280 && draw_x < 360) begin
+            // rev16b: the selected start level's best stars (3 stars, 32 px apart)
+            logic [6:0] o;
+            logic [1:0] k;
+            o = 7'(draw_x - 10'd280);
+            k = 2'(o >> 5);
+            if (o[4] == 1'b0) begin
+                ic_on = 1; ic_x = o[3:0]; ic_y = 4'(draw_y - 10'd424);
+                ic_id = k < level_stars[2*chaos_start +: 2] ? 4'd9 : 4'd10;
+            end
+        end
         if (stage == LEND && lend_ok && draw_y >= 196 && draw_y < 228) begin  // stars pop in one by one
             for (int k = 0; k < 3; k++) begin
                 logic [9:0] x0;
@@ -424,14 +578,19 @@ module bowling_hud #(
                 end
             end
         end
+        if (quit_open) ic_on = 0;                          // rev19: popup hides every icon, level-end stars too
     end
-    function automatic logic [11:0] icon_pal(input logic [3:0] i);
-        case (i)
-            4'd1: return 12'h111; 4'd2: return 12'hFFF; 4'd3: return 12'hBBC; 4'd4: return 12'hE23;
-            4'd5: return 12'h912; 4'd6: return 12'hFD3; 4'd7: return 12'hF82; 4'd8: return 12'h48F;
-            4'd9: return 12'h235; 4'd10: return 12'h6EF; 4'd11: return 12'h4D6; 4'd12: return 12'hA5E;
-            4'd13: return 12'h556; 4'd14: return 12'hF9A; default: return 12'hFFB;
-        endcase
+    function automatic logic [11:0] icon_pal(
+        input logic [3:0] i
+    );
+        localparam logic [191:0] PALETTE = {
+            12'hFFB, 12'hF9A, 12'h556, 12'hA5E,
+            12'h4D6, 12'h6EF, 12'h235, 12'h48F,
+            12'hF82, 12'hFD3, 12'h912, 12'hE23,
+            12'hBBC, 12'hFFF, 12'h111, 12'hFFB
+        };
+
+        return PALETTE[12*i +: 12];
     endfunction
 
     // ------------------------------------------------------------ mode cards (menu)
@@ -442,7 +601,9 @@ module bowling_hud #(
     logic [11:0] cd_col;
     always_comb begin
         logic signed [10:0] x, y, off, s, cl, tx, ty;
+        logic [9:0] sy_r;
         th_on = 0; th_dim = 0; cd_fill = 0; cd_edge = 0; th_card = mode; th_addr = 0; cd_col = 12'hFC3;
+        sy_r = 10'(draw_y - 10'd120);                     // settings card row offset
         x = $signed({1'b0, draw_x}); y = $signed({1'b0, draw_y});
         s = anim < 8'd8 ? $signed({3'b0, 8'd8 - anim}) <<< 4 : 11'sd0;
         off = card_dir ? s : -s;
@@ -468,6 +629,20 @@ module bowling_hud #(
                 end
             end
         end
+        if (stage == SETTINGS && x >= 144 && x < 496 && y >= 120 && y < 376 && sy_r[5:0] < 6'd48) begin
+            logic [1:0] k;
+            k = sy_r[7:6];
+            cd_fill = 1;
+            cd_edge = x < 147 || x >= 493 || sy_r[5:0] < 6'd3 || sy_r[5:0] >= 6'd45;
+            cd_col = k == set_row ? (anim[4] ? 12'hFE6 : 12'hFC3) : 12'h667;
+        end
+        if (quit_open) begin
+            th_on = 0; cd_fill = 0;
+            if (x >= 176 && x < 464 && y >= 168 && y < 304) begin
+                cd_fill = 1; cd_col = 12'hFC3;
+                cd_edge = x < 179 || x >= 461 || y < 171 || y >= 301;
+            end
+        end
         th_addr = 15'({th_card, 13'd0}) - 15'({th_card, 8'd0}) * 15'd5 + 15'(ty) * 15'd96 + 15'(tx);   // card*6912
     end
 
@@ -477,45 +652,100 @@ module bowling_hud #(
     always_comb begin
         mmode = 0; mcol = 0;
         if (stage == SETUP && !cpu_turn && sw_state != 0) begin
-            // power: vertical bar at the right
-            if (draw_x >= 600 && draw_x < 616 && draw_y >= 176 && draw_y < 436) begin
-                logic [9:0] h;
-                h = 10'd435 - draw_y;
+
+            logic [9:0] local_x, local_y;
+            logic [9:0] height;
+            logic signed [10:0] spin;
+            logic signed [10:0] left_edge, right_edge;
+            logic signed [10:0] screen_x;
+
+            local_x = draw_x - 10'd600;
+            local_y = draw_y - 10'd176;
+
+            height = 10'd259 - local_y;
+
+            if (local_x < 16 && local_y < 260) begin
+
                 mmode = 2;
-                if (draw_x > 601 && draw_x < 614 && draw_y > 177 && h < {2'd0, power_live, 2'd0}) begin
-                    mmode = 1; mcol = h > 10'd200 ? 12'hF33 : h > 10'd130 ? 12'hFD2 : 12'h3E5;
+
+                if (local_x >= 2 && local_x <= 13 &&
+                    local_y >= 2 &&
+                    height < (10'(power_live) << 2)) begin
+
+                    mmode = 1;
+                    mcol = 12'h3E5;
+
+                    if (height > 130)
+                        mcol = 12'hFD2;
+
+                    if (height > 200)
+                        mcol = 12'hF33;
+
                 end
             end
-            // spin: horizontal bar from the centre
-            if (draw_y >= 420 && draw_y < 428 && draw_x >= 256 && draw_x < 384) begin
-                logic signed [10:0] o, rl;
-                o = $signed({1'b0, draw_x}) - 11'sd320;
-                rl = 11'(roll_live >>> 1);
+
+            spin = 11'(roll_live >>> 1);
+            screen_x = $signed({1'b0, draw_x});
+
+            left_edge = 11'sd320;
+            right_edge = 11'sd320;
+
+            if (spin < 0)
+                left_edge = left_edge + spin;
+            else
+                right_edge = right_edge + spin;
+
+            if (draw_y >= 420 && draw_y < 428 &&
+                draw_x >= 256 && draw_x < 384) begin
+
                 mmode = 2;
-                if (draw_x == 320) begin mmode = 1; mcol = 12'hFFF; end
-                else if ((rl > 0 && o > 0 && o <= rl) || (rl < 0 && o < 0 && o >= rl)) begin mmode = 1; mcol = 12'h6CF; end
+
+                if (screen_x >= left_edge &&
+                    screen_x <= right_edge) begin
+
+                    mmode = 1;
+
+                    mcol = screen_x == 320
+                         ? 12'hFFF
+                         : 12'h6CF;
+
+                end
             end
         end
+
+
         if (stage == ROLL || stage == REPLAY) begin
-            // pin map (top right): head pin nearest the bottom
-            for (int i = 0; i < 10; i++) begin
-                logic [9:0] px, py;
-                case (i)
-                    0: begin px = 594; py = 64; end
-                    1: begin px = 586; py = 52; end
-                    2: begin px = 602; py = 52; end
-                    3: begin px = 578; py = 40; end
-                    4: begin px = 594; py = 40; end
-                    5: begin px = 610; py = 40; end
-                    6: begin px = 570; py = 28; end
-                    7: begin px = 586; py = 28; end
-                    8: begin px = 602; py = 28; end
-                    default: begin px = 618; py = 28; end
-                endcase
-                if (draw_x >= px - 4 && draw_x < px + 4 && draw_y >= py - 4 && draw_y < py + 4) begin
-                    mmode = 1; mcol = standing[i] ? 12'hFFF : 12'h533;
+
+            for (int row = 0; row < 4; row++) begin
+
+                for (int col = 0; col <= row; col++) begin
+
+                    logic [9:0] px, py;
+                    logic [3:0] pin_index;
+                    logic [9:0] local_x, local_y;
+
+                    px = 10'(594 - 8*row + 16*col);
+                    py = 10'(64 - 12*row);
+
+                    pin_index = 4'(row*(row+1)/2 + col);
+
+                    local_x = draw_x - (px - 10'd4);
+                    local_y = draw_y - (py - 10'd4);
+
+                    if (local_x < 8 && local_y < 8) begin
+
+                        mmode = 1;
+
+                        mcol = standing[pin_index]
+                             ? 12'hFFF
+                             : 12'h533;
+
+                    end
+
                 end
+
             end
+
         end
     end
 
@@ -553,7 +783,7 @@ module bowling_hud #(
         a_mmode <= mmode; a_mcol <= mcol;
         a_ic <= ic_on; a_th <= th_on; a_thdim <= th_dim; a_card <= th_card;
         a_cfill <= cd_fill; a_cedge <= cd_edge; a_ccol <= cd_col;
-        a_dark <= stage == MENU || stage == LINTRO || stage == LEND;     // dim the whole scene behind cards
+        a_dark <= stage == MENU || stage == LINTRO || stage == LEND || stage == SETTINGS || quit_open;  // dim the scene behind cards
         a_line <= show_sb && ry < 5'(sb_rows) && ((draw_x >= 64 && draw_x < 624 && (draw_x - 10'd64) % 56 == 0) ||
                   (draw_y[3:0] == 0 && ry != 0 && (ry == 1 || ry == 3)));
     end
@@ -587,10 +817,16 @@ module bowling_hud #(
         if (qsh && !qbit) begin b_mode <= 1; b_rgb <= 12'h101; end
         if (qbit) begin b_mode <= 1; b_rgb <= a_qrow < 4 ? a_qt : a_qrow < 8 ? a_qm : a_qb; end
     end
-    logic [1:0] c_mode;
-    logic [11:0] c_rgb;
-    always_ff @(posedge clk) begin                        // delay to n+4
-        c_mode <= b_mode; c_rgb <= b_rgb;
-        hud_mode <= c_mode; hud_rgb <= c_rgb;
+    logic [13:0] pixel_delay [0:1];
+
+    always_ff @(posedge clk) begin
+
+        pixel_delay[0] <= {b_mode, b_rgb};
+
+        for (int i = 1; i < 2; i++)
+            pixel_delay[i] <= pixel_delay[i-1];
+
     end
+
+    assign {hud_mode, hud_rgb} = pixel_delay[1];
 endmodule

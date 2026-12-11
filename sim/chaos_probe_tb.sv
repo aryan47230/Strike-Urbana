@@ -14,6 +14,7 @@ module chaos_probe_tb;
     chaos_lvl_t lv;
     logic [2:0] pk;
     logic jump;
+    logic pad_try = 1;
     logic busy, done, ball_active, gutter, entry_valid, ev_ball_hit, ev_pin_fall, ev_wall;
     logic signed [31:0] ball_x, ball_y, entry_x, pin_x [0:9], pin_y [0:9], ball2_x, ball2_y, wall_x [0:1];
     logic signed [15:0] spin_q, pin_ux [0:9], pin_uy [0:9];
@@ -31,15 +32,18 @@ module chaos_probe_tb;
         .standing_mask, .entry_x, .entry_valid, .ev_ball_hit, .ev_pin_fall, .ev_wall);
 
     localparam int XS [7] = '{-12, -8, -4, 0, 4, 8, 12};
-    localparam int AS [5] = '{-12, -6, 0, 6, 12};
+    localparam int AS [7] = '{-40, -24, -12, 0, 12, 24, 40};
     localparam int SS [13] = '{-127, -90, -60, -40, -25, -12, 0, 12, 25, 40, 60, 90, 127};
     task automatic throw_one(output int pins, output logic was_picked, output logic was_blocked);
         @(posedge clk); start <= 1; @(posedge clk); start <= 0;
         @(posedge clk); @(posedge clk);                  // let busy / done update before testing them
         while (busy) @(posedge clk);
         while (!done) begin
-            jump <= lv.jump && lv.w0.y != 0 && !lv.w0.tall &&
-                    ball_y > (32'(lv.w0.y) <<< 20) - 32'sd4718592 && ball_y < (32'(lv.w0.y) <<< 20);
+            // rev16: on a launch-pad level press jump while the ball is on the pad (pad_try = 1)
+            jump <= lv.jump && lv.w0.y != 0 && (lv.ta == 3'(HZ_PAD) ?
+                    (pad_try ? (ball_y[31:26] == 0 && ball_y[25:20] >= lv.a0 && ball_y[25:20] < lv.a1) :
+                               (ball_y > (32'(lv.w0.y) <<< 20) - 32'sd4718592)) :
+                    (!lv.w0.tall && ball_y > (32'(lv.w0.y) <<< 20) - 32'sd4718592 && ball_y < (32'(lv.w0.y) <<< 20)));
             @(posedge clk); step <= 1; @(posedge clk); step <= 0;
             @(posedge clk); while (busy) @(posedge clk);
         end
@@ -71,13 +75,29 @@ module chaos_probe_tb;
             if (wy != 0) lv.w0.y = 6'(wy);
             if (whw != 0) lv.w0.hw = 5'(whw);
             for (int with_pk = 1; with_pk >= 0; with_pk--) begin
-                if (with_pk == 0 && lv.pk == 0) continue;
+                if (with_pk == 0 && lv.pk == 0 && lv.ta != 3'(HZ_PAD)) continue;
+                pad_try = with_pk;   // pad level: second pass jumps 5 ft before the wall instead
                 pk = with_pk ? lv.pk : 3'd0;
                 ok = 0; best = 0; nblk = 0; npk = 0; ntot = 0;
                 for (int r = 0; r < (lv.kind ? 4 : 1); r++) begin
+                    int ok_r;
+                    ok_r = ok;
                     standing_in = lv.kind ? chaos_split(lv.rack, 2'(r)) : 10'h3FF;
                     need = lv.kind ? $countones(standing_in) : (lv.goal + lv.shots - 1) / lv.shots;
-                    for (int a = 0; a < 7; a++) for (int b = 0; b < 5; b++) for (int c = 0; c < 13; c++) begin
+                    if (fine == 3) begin                     // rev20: fine straight sweep, x -16..16 in, aim -40..40 (step 2)
+                        for (int xi = -16; xi <= 16; xi += 2) for (int ai = -40; ai <= 40; ai += 2) begin
+                            x0 = 32'(xi) <<< 16; angle = 7'(ai); spin = 8'(ts); ntot++;
+                            throw_one(pins, pkd, blk);
+                            if (pins >= need) begin
+                                ok++;
+                                if (ok <= 12) $display("    clear: x %0d aim %0d -> %0d pins (picked %0d)", xi, ai, pins, pkd);
+                            end
+                            if (pins > best) best = pins;
+                            if (blk) nblk++;
+                            if (pkd) npk++;
+                        end
+                    end else
+                    for (int a = 0; a < 7; a++) for (int b = 0; b < 7; b++) for (int c = 0; c < 13; c++) begin
                         if (!fine && c != 0 && c != 2 && c != 6 && c != 10 && c != 12) continue;   // coarse: +-127, +-60, 0
                         x0 = 32'(XS[a]) <<< 16; angle = 7'(AS[b]); spin = 8'(SS[c]); ntot++;
                         if (fine == 2) begin                 // one throw: x (in), aim, spin from the cfg
@@ -92,6 +112,7 @@ module chaos_probe_tb;
                         if (blk) nblk++;
                         if (pkd) npk++;
                     end
+                    if (lv.kind) $display("    rack %b: %0d throws clear it", standing_in, ok - ok_r);
                 end
                 $display("level %0d %s: %0d of %0d throws reach the target (%0d pins), best %0d, blocked %0d, picked %0d",
                          l + 1, with_pk ? "with pickup   " : "WITHOUT pickup", ok, ntot,

@@ -135,6 +135,7 @@ module renderer_frame_tb;
         pin_state[9] = 4;
         wait (dy == 481); wait (dy == 520);
         dump("frame_pins.ppm");
+        if ($test$plusargs("quick")) begin $display("PASS renderer setup, swing, follow, aim, zoom, tilted pins"); $finish; end
         dump("thumb_cpu.ppm");
         // ---------------- result banners (pin camera) and menu
         stage = 3; bnr = 4'd1; wait (dy == 481); wait (dy == 520); dump("frame_strike.ppm");

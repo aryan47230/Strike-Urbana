@@ -35,27 +35,25 @@ def ctr(s, w):
 
 
 # ------------------------------------------------------------------ text lines
-LEVELS = ["FIRST ROLL", "ICE RINK", "HOP OVER", "GUTTER ALLEY", "IRON PINS",
-          "HOOK AROUND", "TWIN PINS"]
+LEVELS = ["FIRST ROLL", "ICE RINK", "HOP OVER", "IRON PINS", "BANK SHOT", "TWIN PINS"]   # rev16
 HINTS = ["KNOCK DOWN PINS. A STRIKE ADDS 10 MORE",
-         "ICE SPEEDS THE BALL UP. NO HOOK ON ICE",
-         "PRESS C WHILE ROLLING TO JUMP THE WALL",
-         "NARROW LANE AND WIND. GRAB THE RAILS",
+         "NO GRIP ON ICE: BALL SPEEDS UP NO HOOK",
+         "PRESS C ON THE ORANGE PAD TO JUMP HIGH",
          "IRON PINS ONLY FALL TO THE HEAVY BALL",
-         "GRAB SUPER SPIN. HOOK AROUND THE WALL",
+         "AIM AT THE LEFT GUTTER. RAILS BOUNCE IT",
          "GRAB THE BIG BALL TO HIT BOTH PINS"]
 PUS = ["", "BIG BALL", "GUARDRAILS", "HEAVY BALL", "SUPER SPIN", "SPLIT BALL"]   # index = pickup kind
 T = [""] * 64
-T[1] = " STICK L/R CHOOSE  UP/DN OPTION  Z START"
+T[1] = " STICK L/R CHOOSE  UP/DN OPTION  Z START  C SETTINGS"
 T[2] = "NO NUNCHUK  BTN1 STRAIGHT  BTN2 SPIN"
 T[3] = "   SWING AND LET GO OF Z TO RELEASE"
-T[4] = "STICK MOVE  C+STICK AIM  HOLD Z + SWING"
+T[4] = "STICK MOVE  C+STICK AIM  HOLD Z + SWING  TAP C TO QUIT"
 T[5] = "     CPU IS THINKING..."
 T[6] = "      STRIKE REPLAY  Z TO SKIP"
 T[7] = "     GAME OVER   Z OR C FOR MENU"
 T[8] = "   YOU DROPPED THE BALL  TRY AGAIN"
-T[9] = ctr("Z OR C TO START THE LEVEL", 40)
-T[10] = ctr("Z OR C TO CONTINUE", 40)
+T[9] = ctr("Z TO START THE LEVEL", 40)
+T[10] = ctr("Z TO CONTINUE", 40)
 for i, n in enumerate(LEVELS):
     T[12 + i] = n                                   # panel (left aligned)
     T[54 + i] = ctr(n, 20)                          # level card (centred, 2x)
@@ -70,13 +68,24 @@ for i, n in enumerate(["PRACTICE", "2 PLAYERS", "VS CPU", "CHAOS MODE"]):
 for i, d in enumerate(["TEN FRAMES ON YOUR OWN. LEARN THE SWING",
                        "TWO BOWLERS TAKE TURNS ON ONE LANE",
                        "TAKE ON THE CPU  EASY  MEDIUM OR HARD",
-                       "7 LEVELS  WALLS  JUMPS  POWER-UPS"]):
+                       "6 LEVELS  WALLS  JUMPS  POWER-UPS"]):
     T[44 + i] = ctr(d, 40)
 T[48] = ctr("<  CPU  EASY  >", 20)
 T[49] = ctr("< CPU  MEDIUM >", 20)
 T[50] = ctr("<  CPU  HARD  >", 20)
 T[51] = "  < START LEVEL ## >"                       # digit cols 16, 17
 T[52] = ctr("TEN FRAMES", 20)
+# rev16b: settings and quit-popup footers, menu descriptions of each Chaos level
+T[11] = " STICK UP/DN CHOOSE  L/R CHANGE  C BACK"
+T[53] = " STICK L/R CHOOSE  Z CONFIRM  C CANCEL"
+LDESC = ["WARM UP: PLAIN LANE  15 POINTS IN 3",
+         "ICE SPEEDS THE BALL UP  IT HOOKS LATE",
+         "JUMP THE WALL FROM THE ORANGE PAD",
+         "FIND THE HEAVY BALL: IT MOVES EACH SHOT",
+         "BANK OFF THE RAILS AROUND THE WALL",
+         "CLEAR SPLITS WITH THE GIANT BALL"]
+for i, d in enumerate(LDESC):
+    T[(28 + i) if i < 4 else (56 + i)] = ctr(d, 40)
 for i, t in enumerate(T):
     assert len(t) <= 64 and all(gid(c) != 36 or c in " #" for c in t), (i, t)
 with open(A / "hud_text.mem", "w") as f:

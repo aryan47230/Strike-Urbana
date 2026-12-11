@@ -80,7 +80,7 @@ module cpu_think_tb;
                  frames, stage, frame, ball_no, player, cpu_turn, banner, pins_this_ball, rack, total[0], total[1]);
     end
     // dry-run trace
-    logic [3:0] pc = 0; logic pd = 1; int nstep = 0;
+    logic [6:0] pc = 0; logic pd = 1; int nstep = 0;
     always @(posedge clk) begin
         if (ph_step) nstep++;
         if (stage == 8 && (game.cand != pc || ph_done != pd))

@@ -4,11 +4,12 @@ A generic, chunky humanoid seen from behind (rounded head, barrel torso, thick l
 modelled as a union of 3D capsules / ellipsoids in world inches and lit with a simple Lambert +
 rim model, so the see-through figure reads as a solid, rounded body rather than a flat outline.
 
-4 poses x 128 rows x 64 cols, 4 bits per texel:
+8 poses x 128 rows x 64 cols, 4 bits per texel:
     0 = transparent, 1..14 = shade (dark -> light), 15 = rim highlight
 Texel = 48/128 in (square). Column 32 = body centre line, row 127 = floor, row 0 = 48 in.
 Short proportions keep the head below the 60 in camera so the pins stay visible.
-Pose 0 stance, 1 backswing, 2 slide / release, 3 follow-through.
+Even indices: stance, backswing, slide/release, follow-through.
+Odd indices: relit geometric interpolations between those key poses.
 Hand positions match where bowling_renderer draws the held ball (seen from the setup camera).
 
 Writes assets/bowler_sprite.mem (one hex digit per texel) and sim/bowler_sprite.png (preview).
@@ -72,6 +73,20 @@ POSES = [
          l_leg=[(-2.7, 15), (-3.4, 8), (-3.4, 1.6)],
          r_leg=[(2.7, 15), (6.0, 8), (9.6, 2.8)]),
 ]
+
+
+def interpolate(a,b,t):
+    if isinstance(a,tuple): return tuple(interpolate(x,y,t) for x,y in zip(a,b))
+    return a+(b-a)*t
+
+# Interpolate the modeled limbs, then relight; this is not a blended duplicate bitmap.
+keyframes=POSES
+POSES=[]
+for i,a in enumerate(keyframes):
+    b=keyframes[min(i+1,3)] if i<3 else keyframes[0]
+    POSES.append(a)
+    POSES.append([(ka,interpolate(pa,pb,0.5),ba+(bb-ba)*0.5)
+                  for (ka,pa,ba),(kb,pb,bb) in zip(a,b)])
 
 
 def height(shapes, x, z):
@@ -155,4 +170,4 @@ if __name__ == "__main__":
             line += [px(v) for v in sp[r]] + [(0, 0, 0)] * 4
         rows.append(line)
     png(ROOT / "sim" / "bowler_sprite.png", [[p for p in row for _ in (0, 1)] for row in rows for _ in (0, 1)])
-    print("wrote", 4 * H * W, "texels")
+    print("wrote", len(POSES) * H * W, "texels")

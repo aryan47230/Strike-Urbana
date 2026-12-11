@@ -1,0 +1,31 @@
+{
+  "source_rate": 32000,
+  "channels": 2,
+  "source_samples": 1993285,
+  "source_duration_seconds": 62.29015625,
+  "native_loop_start": 530432,
+  "native_loop_end": 1993285,
+  "source_sha256": "edee9f969fc1d5ee327b97501c7355409600cf509609cb6374f4282815314f6e",
+  "source_file": "SEGA Bass Fishing - Feel The Heat!.bwav",
+  "excerpt_start_seconds": 16.576,
+  "excerpt_end_seconds": 39.4330625,
+  "duration_seconds": 22.857,
+  "sample_rate": 12000,
+  "channels_out": 1,
+  "codec": "IMA ADPCM, high nibble first",
+  "initial_predictor": 0,
+  "initial_step_index": 0,
+  "samples": 274284,
+  "encoded_bytes": 137142,
+  "rom_capacity_bytes": 139264,
+  "additional_bram_tiles_estimate": 34,
+  "total_bram_tiles_estimate": 65.5,
+  "bram_capacity_tiles": 75,
+  "codec_snr_db": 21.75,
+  "preview_bits": 8,
+  "edge_fade_ms": 5,
+  "rom_banks_bytes": [
+    131072,
+    8192
+  ]
+}
